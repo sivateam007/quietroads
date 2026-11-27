@@ -42,13 +42,13 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 
 | Piece | Approach |
 |---|---|
-| Rendering | Three.js r160 from a CDN (`importmap`), one WebGL canvas, PMREM environment reflections, ACES tone mapping, 2048 px soft shadows and optional CDN bloom |
+| Rendering | Three.js r160 from a CDN (`importmap`), one WebGL canvas, sky/ground PMREM reflections that follow the season, ACES tone mapping, 2048 px soft shadows, optional CDN bloom and SMAA edge smoothing |
 | Road | Deterministic sine-based centreline; ribbon mesh rebuilt in 250 m chunks |
 | Terrain | Tiled grass + normal map, distance-blended near/far detail, vertex tint, height-aware haze |
 | Road | Tiled asphalt + normal map and worn paint texture, real UVs along the ribbon |
-| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, textured rocks, posts; night-only studs and lamp posts |
+| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, textured rocks, posts, mountain guardrails; night-only studs and lamp posts |
 | Sky | Procedural cloud layer, sun glow, star field, moon sprite, height-aware haze |
-| Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Clearcoat paint, glass, treaded tyres, rims, lights, interiors; added driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
+| Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Metallic clearcoat paint, reflective glass, treaded tyres, multi-spoke rims, wheel-arch liners, projector headlights, side/reflector lamps, detailed interiors, driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
 | Camera | Four vehicle-aware modes: smoothed chase, bonnet/fairing, locked rider/driver seat and a high DRONE view; distances, height and FOV adapt to vehicle and speed |
 | Driving | Signed speed: hold brake past zero to reverse, or use the slider/Shift preset. Per-vehicle acceleration, top speed and reverse limit; curvature-compensated steering; OFF/CRUISE/SPORT autodrive that yields instantly to player input |
 | Traffic | Original cars, bikes, vans, trucks and autos with four densities (OFF / LIGHT / BUSY / RUSH), lane following, wheel spin and collision damage feedback |

@@ -147,11 +147,12 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 21. Extra procedural car/bike hardware, DRONE camera, night road studs/lamp posts and optional CDN bloom.
 22. Share codes carry traffic density (`-T0` to `-T3`) while older codes still restore; DESERT/BADLANDS world letters are both accepted.
 23. Curated ENV presets expose hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks from one mobile button; moon/desert lighting gets separate exposure and ground-light treatment.
+24. Graphics pass: sky/ground PMREM reflections rebuilt per season, SMAA edge smoothing, richer metallic paint/glass, wheel-arch liners, projector lighting, reflector details and instanced mountain guardrails.
 
 **Phase 7 — remaining polish**
-24. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-25. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-26. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+25. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+26. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+27. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
 
 ## 5. Important constraint
 

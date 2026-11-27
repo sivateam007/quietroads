@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* ------------------------------------------------------------------
    Quiet Roads — an original, dependency-light endless driving toy.
@@ -285,7 +284,7 @@ function groundY(x, z, roadY, d) {
 /* ---------- scene ---------- */
 const host = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -298,15 +297,62 @@ const scene = new THREE.Scene();
 const horizon = new THREE.Color(0xdbe8e6);
 scene.fog = new THREE.FogExp2(horizon, 0.0024);
 
-/* A generated studio environment gives paint, glass and chrome realistic
-   reflections without downloading an HDRI. */
-{
+/* A generated outdoor environment gives paint, glass and chrome believable
+   sky/ground reflections without downloading an HDRI. It is rebuilt when the
+   sky/season changes so reflections match the world. */
+let envRT = null;
+function refreshEnvironment() {
+  const st = STYLES[styleIndex];
+  const envScene = new THREE.Scene();
+  const envSky = new THREE.Mesh(
+    new THREE.SphereGeometry(12, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(st.sky) },
+        bottomColor: { value: new THREE.Color(st.fog) },
+        sunDirection: { value: new THREE.Vector3(...st.dir).normalize() },
+      },
+      vertexShader: `varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `uniform vec3 topColor; uniform vec3 bottomColor;
+        uniform vec3 sunDirection; varying vec3 vDir;
+        void main() {
+          float h = smoothstep(-0.12, 0.85, vDir.y);
+          vec3 col = mix(bottomColor, topColor, h);
+          float glow = pow(max(dot(normalize(vDir), normalize(sunDirection)), 0.0), 32.0);
+          col += vec3(1.0, 0.85, 0.62) * glow * 0.9;
+          gl_FragColor = vec4(col, 1.0);
+        }`,
+    })
+  );
+  envScene.add(envSky);
+  const groundMat = new THREE.MeshBasicMaterial({
+    color: st.night ? 0x1b2a34 : st.name === 'DESERT' ? 0xc59b6b : 0x6a7054,
+    side: THREE.DoubleSide,
+  });
+  const groundGeo = new THREE.CircleGeometry(12, 40);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -1.5;
+  envScene.add(ground);
+
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(room, 0.04).texture;
-  room.dispose?.();
+  const next = pmrem.fromScene(envScene, 0.04);
+  envRT?.dispose();
+  envRT = next;
+  scene.environment = next.texture;
   pmrem.dispose();
+  envSky.geometry.dispose();
+  envSky.material.dispose();
+  groundGeo.dispose();
+  groundMat.dispose();
 }
+refreshEnvironment();
 
 /* Height-aware atmospheric haze.
    Three.js' stock fog is distance-only; patching its shader chunks lets the
@@ -344,19 +390,22 @@ let composer = null;
 let bloomPass = null;
 (async () => {
   try {
-    const [ecMod, rpMod, bloomMod, outMod] = await Promise.all([
+    const [ecMod, rpMod, bloomMod, outMod, smaaMod] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
       import('three/addons/postprocessing/RenderPass.js'),
       import('three/addons/postprocessing/UnrealBloomPass.js'),
       import('three/addons/postprocessing/OutputPass.js'),
+      import('three/addons/postprocessing/SMAAPass.js'),
     ]);
     composer = new ecMod.EffectComposer(renderer);
     composer.addPass(new rpMod.RenderPass(scene, camera));
     bloomPass = new bloomMod.UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.70, 0.84
+      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.34, 0.62, 0.86
     );
     composer.addPass(bloomPass);
     composer.addPass(new outMod.OutputPass());
+    composer.addPass(new smaaMod.SMAAPass(window.innerWidth, window.innerHeight));
+    composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(window.innerWidth, window.innerHeight);
   } catch (_) {
     composer = null; // direct rendering remains perfectly usable
@@ -553,6 +602,11 @@ const matStud = new THREE.MeshStandardMaterial({
 const matLampPole = new THREE.MeshStandardMaterial({ color: 0x3e4848, roughness: 0.72, metalness: 0.35 });
 const matStreetLamp = new THREE.MeshStandardMaterial({
   color: 0xffe4b0, emissive: 0xffc16a, emissiveIntensity: 0, roughness: 0.24,
+});
+const geoRailPost = new THREE.BoxGeometry(0.12, 0.96, 0.12);
+const geoRailBeam = new THREE.BoxGeometry(0.13, 0.17, 21.8);
+const matRail = new THREE.MeshStandardMaterial({
+  color: 0xaeb7b5, roughness: 0.46, metalness: 0.62, envMapIntensity: 1.1,
 });
 
 /* Two crossed quads per tree give a cheap imposter that holds up from any
@@ -837,6 +891,37 @@ function buildChunk(index) {
   posts.instanceMatrix.needsUpdate = true;
   group.add(posts);
 
+  /* Mountain roads get real guardrails: instanced posts and continuous beams
+     that follow the centreline and sit on the sloped ground. */
+  if (w.rail) {
+    const railMax = Math.ceil(CFG.chunkLength / 22) * 2 + 2;
+    const railPosts = new THREE.InstancedMesh(geoRailPost, matRail, railMax);
+    const railBeams = new THREE.InstancedMesh(geoRailBeam, matRail, railMax);
+    let ri = 0;
+    for (let s = Math.ceil(start / 22) * 22; s < start + CFG.chunkLength && ri < railMax; s += 22) {
+      const hdg = headingAt(s);
+      for (const side of SIDES) {
+        const p = sidePoint(s, side, CFG.halfWidth + 2.2);
+        p.y = groundY(p.x, p.z, p.y, CFG.halfWidth + 2.2);
+        dummy.position.set(p.x, p.y + 0.48, p.z);
+        dummy.rotation.set(0, hdg, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        railPosts.setMatrixAt(ri, dummy.matrix);
+        dummy.position.y = p.y + 0.94;
+        dummy.updateMatrix();
+        railBeams.setMatrixAt(ri, dummy.matrix);
+        ri++;
+      }
+    }
+    railPosts.count = railBeams.count = ri;
+    railPosts.instanceMatrix.needsUpdate = true;
+    railBeams.instanceMatrix.needsUpdate = true;
+    railPosts.castShadow = true;
+    railBeams.castShadow = true;
+    group.add(railPosts, railBeams);
+  }
+
   /* Night-only road studs and simple lamp posts. They use emissive materials
      and instancing, so the glow costs no extra dynamic shadow lights. */
   const nightLights = new THREE.Group();
@@ -900,7 +985,7 @@ function buildChunk(index) {
 const chunks = new Map();
 const SHARED_GEO = new Set([
   geoPine, geoBroad, geoGrassCard, geoBushCard, geoRock, geoPost,
-  geoStud, geoLampPole, geoLampArm, geoStreetLamp,
+  geoRailPost, geoRailBeam, geoStud, geoLampPole, geoLampArm, geoStreetLamp,
 ]);
 function disposeChunk(chunk) {
   scene.remove(chunk.group);
@@ -926,6 +1011,7 @@ function clearChunks() {
 }
 function applyStyle() {
   const st = STYLES[styleIndex];
+  refreshEnvironment();
   matRoad.color.setHex(WORLDS[worldIndex].road);
   scene.fog.color.setHex(st.fog);
   scene.fog.density = st.density;
@@ -1015,13 +1101,13 @@ function addContactShadow(g, width, length, opacity = 0.42) {
 function vehicleMaterials(sp) {
   return {
     paint: new THREE.MeshPhysicalMaterial({
-      color: sp.color, roughness: 0.28, metalness: 0.34,
-      clearcoat: 0.88, clearcoatRoughness: 0.14, envMapIntensity: 1.15,
+      color: sp.color, roughness: 0.23, metalness: 0.42,
+      clearcoat: 0.96, clearcoatRoughness: 0.10, envMapIntensity: 1.35,
     }),
     glass: new THREE.MeshStandardMaterial({
-      color: 0x26383f, roughness: 0.08, metalness: 0.28,
-      transparent: true, opacity: 0.34, side: THREE.DoubleSide,
-      depthWrite: false, envMapIntensity: 1.5,
+      color: 0x26383f, roughness: 0.05, metalness: 0.34,
+      transparent: true, opacity: 0.31, side: THREE.DoubleSide,
+      depthWrite: false, envMapIntensity: 1.75,
     }),
     dark: new THREE.MeshStandardMaterial({ color: 0x1b2023, roughness: 0.78, envMapIntensity: 0.5 }),
     carbon: new THREE.MeshStandardMaterial({ color: 0x101516, roughness: 0.54, metalness: 0.24, envMapIntensity: 0.7 }),
@@ -1131,6 +1217,22 @@ function makeCar(sp) {
   body.castShadow = true;
   body.receiveShadow = true;
   g.add(body);
+
+  /* Dark arch liners give the wheel openings depth instead of a flat cut-out,
+     and a fine shoulder line breaks up the large painted surfaces. */
+  const archGeo = new THREE.TorusGeometry(arch, 0.052, 6, 16, Math.PI);
+  const shoulderLen = Math.max(0.5, sp.tail - sp.nose - 0.44);
+  for (const side of [-1, 1]) {
+    for (const z of [-sp.wheelZ, sp.wheelZ]) {
+      const liner = new THREE.Mesh(archGeo, dark);
+      liner.position.set(side * (sp.width / 2 + 0.025), sill, z);
+      liner.rotation.y = Math.PI / 2;
+      g.add(liner);
+    }
+    const shoulder = roundedBox(0.018, 0.026, shoulderLen, 0.01, chrome);
+    shoulder.position.set(side * (sp.width / 2 + 0.02), hood + 0.035, (sp.nose + sp.tail) / 2);
+    g.add(shoulder);
+  }
 
   /* Bonnet creases, grille, intake, bumpers and side furniture. */
   for (const x of [-sp.width * 0.24, sp.width * 0.24]) {
@@ -1309,6 +1411,12 @@ function makeCar(sp) {
     const head = roundedBox(0.50, 0.17, 0.09, 0.05, lamp);
     head.position.set(x, hood - 0.07, sp.nose - 0.07);
     g.add(head);
+    const projector = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 18), chrome);
+    projector.position.set(x, hood - 0.07, sp.nose - 0.14);
+    g.add(projector);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 8), lamp);
+    bulb.position.set(x, hood - 0.07, sp.nose - 0.15);
+    g.add(bulb);
     const indicator = roundedBox(0.13, 0.12, 0.08, 0.03, amber);
     indicator.position.set(side * sp.width * 0.45, hood - 0.07, sp.nose - 0.06);
     g.add(indicator);
@@ -1326,6 +1434,20 @@ function makeCar(sp) {
   const plate = roundedBox(0.42, 0.15, 0.04, 0.02, chrome);
   plate.position.set(0, sill + 0.13, sp.tail + 0.12);
   g.add(plate);
+  for (const side of [-1, 1]) {
+    const reflector = roundedBox(0.14, 0.055, 0.035, 0.015, tail);
+    reflector.position.set(side * sp.width * 0.38, sill + 0.18, sp.tail + 0.12);
+    g.add(reflector);
+  }
+  if (sp.style === 'sedan' || sp.style === 'tourer' || sp.style === 'compact') {
+    const antennaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.04, 10), dark);
+    antennaBase.position.set(sp.width * 0.28, sp.roofY + 0.03, sp.cabinRear - 0.20);
+    g.add(antennaBase);
+    g.add(tubeBetween(
+      new THREE.Vector3(sp.width * 0.28, sp.roofY + 0.05, sp.cabinRear - 0.20),
+      new THREE.Vector3(sp.width * 0.28, sp.roofY + 0.52, sp.cabinRear - 0.34), 0.009, dark, 6
+    ));
+  }
 
   /* Driver's view: dash, instruments, screen, console, wheel, seats. */
   const interior = new THREE.Group();

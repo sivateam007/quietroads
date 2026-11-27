@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#cfe0e4" />
+  <title>Quiet Roads — endless driving</title>
+  <style>
+    :root {
+      --ink: #232b2d;
+      --paper: #f3f1ea;
+      --muted: #6b7472;
+      --accent: #d98b42;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #cfe0e4; color: var(--ink);
+      font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    #game { position: fixed; inset: 0; }
+    canvas { display: block; }
+
+    /* Subtle cinematic grade over the WebGL canvas. */
+    #grade, #grain { position: fixed; inset: 0; pointer-events: none; }
+    #grade {
+      z-index: 5; mix-blend-mode: multiply;
+      background: radial-gradient(125% 105% at 50% 42%, transparent 46%, rgba(8,14,18,.36) 100%);
+    }
+    #grain {
+      z-index: 6; opacity: .045; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+      background-size: 180px 180px;
+    }
+
+    /* ---------- HUD ---------- */
+    #hud {
+      position: fixed; inset: 0; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: clamp(14px, 2.4vw, 30px);
+      opacity: 0; transition: opacity .5s;
+    }
+    #hud.on { opacity: 1; }
+    .hud-top { display: flex; justify-content: space-between; align-items: flex-start; }
+    .brand {
+      font-size: clamp(13px, 1.5vw, 17px); letter-spacing: .42em;
+      text-transform: lowercase; color: rgba(35,43,45,.72);
+      text-shadow: 0 1px 12px rgba(255,255,255,.7);
+    }
+    #panel { display: flex; flex-direction: column; gap: 5px; pointer-events: auto; }
+    #panel button {
+      pointer-events: auto; cursor: pointer; border: 1px solid rgba(35,43,45,.16);
+      background: rgba(243,241,234,.42); color: rgba(35,43,45,.78);
+      padding: 7px 11px; font: inherit; font-size: clamp(9px, 1vw, 11px);
+      letter-spacing: .14em; text-align: right; min-width: 148px; min-height: 32px;
+      backdrop-filter: blur(4px); transition: background .18s;
+    }
+    #panel button:hover { background: rgba(217,139,66,.35); }
+    #panel button[data-act="config"] { color: rgba(35,43,45,.55); font-size: 9px; }
+    .hud-bottom { display: flex; justify-content: space-between; align-items: flex-end; }
+    .speed {
+      display: flex; align-items: baseline; gap: 8px;
+      text-shadow: 0 2px 16px rgba(255,255,255,.8);
+    }
+    #speed-num { font-size: clamp(46px, 7vw, 84px); font-weight: 700; line-height: .9; letter-spacing: -.04em; }
+    .speed small { font-size: clamp(10px, 1.2vw, 14px); letter-spacing: .18em; color: var(--muted); }
+    .trip {
+      text-align: right; font-size: clamp(10px, 1.2vw, 13px);
+      letter-spacing: .12em; color: rgba(35,43,45,.75); line-height: 1.8;
+      text-shadow: 0 1px 10px rgba(255,255,255,.7);
+    }
+    #trip-dist { font-weight: 700; }
+
+    /* ---------- Start / pause overlay ---------- */
+    #overlay {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(120% 90% at 50% 40%, rgba(244,242,236,.28), rgba(193,212,214,.82));
+      backdrop-filter: blur(5px);
+      transition: opacity .45s, visibility .45s;
+    }
+    #overlay.hidden { opacity: 0; visibility: hidden; }
+    .card {
+      width: min(90vw, 540px); padding: clamp(24px, 5vw, 48px);
+      text-align: center; background: rgba(243,241,234,.88);
+      border: 1px solid rgba(35,43,45,.12);
+      box-shadow: 0 24px 70px rgba(35,43,45,.14);
+    }
+    .logo {
+      font-size: clamp(28px, 6vw, 52px); font-weight: 700;
+      letter-spacing: .18em; text-transform: lowercase;
+    }
+    .tagline { margin-top: 10px; color: var(--muted); letter-spacing: .16em; font-size: clamp(10px, 1.4vw, 13px); text-transform: uppercase; }
+    .rule { width: 42px; height: 2px; background: var(--accent); margin: 26px auto; }
+    .controls {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px;
+      margin: 0 auto 28px; max-width: 380px; text-align: left;
+      font-size: clamp(11px, 1.3vw, 13px); color: #4b5455;
+    }
+    .controls b { color: var(--ink); font-weight: 700; }
+    button.begin {
+      pointer-events: auto; cursor: pointer; border: 0;
+      padding: 14px 40px; background: var(--ink); color: var(--paper);
+      font: inherit; font-size: 14px; letter-spacing: .22em; text-transform: uppercase;
+      transition: background .2s, transform .2s;
+    }
+    button.begin:hover { background: var(--accent); transform: translateY(-2px); }
+    .foot { margin-top: 22px; font-size: 10px; color: #8a918e; letter-spacing: .05em; line-height: 1.6; }
+
+    /* ---------- Configuration dialog (world / style / vehicle) ---------- */
+    #settings {
+      position: fixed; inset: 0; z-index: 30; display: grid; place-items: center;
+      background: rgba(18,27,29,.32); backdrop-filter: blur(3px);
+      transition: opacity .22s, visibility .22s;
+    }
+    #settings.hidden { opacity: 0; visibility: hidden; }
+    .settings-card {
+      width: min(92vw, 430px); max-height: min(88vh, 620px); overflow: auto;
+      background: rgba(243,241,234,.95); border: 1px solid rgba(35,43,45,.16);
+      box-shadow: 0 26px 80px rgba(12,20,22,.28); padding: 16px 18px 18px;
+    }
+    .settings-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .settings-title { font-size: 12px; letter-spacing: .24em; text-transform: lowercase; color: #6b7472; }
+    .settings-title b { color: var(--ink); }
+    #settings-close {
+      pointer-events: auto; cursor: pointer; border: 0; background: transparent;
+      color: #6b7472; font-size: 24px; line-height: 1; padding: 0 4px;
+    }
+    #settings-close:hover { color: var(--accent); }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid rgba(35,43,45,.16); }
+    .tabs button {
+      pointer-events: auto; cursor: pointer; border: 0; background: transparent;
+      padding: 8px 2px 10px; font: inherit; font-size: 9px; letter-spacing: .08em;
+      color: #8a918e; border-bottom: 2px solid transparent;
+    }
+    .tabs button.active { color: var(--ink); border-color: var(--accent); }
+    .tabpage { display: none; padding-top: 14px; }
+    .tabpage.active { display: block; }
+    .row {
+      display: grid; grid-template-columns: 26px 1fr 26px; align-items: center;
+      gap: 8px; padding: 9px 0; border-bottom: 1px solid rgba(35,43,45,.08);
+    }
+    .row label { grid-column: 1 / -1; font-size: 9px; letter-spacing: .2em; color: #8a918e; text-transform: uppercase; }
+    .row .val { text-align: center; font-size: 14px; letter-spacing: .18em; color: var(--ink); }
+    .row button {
+      pointer-events: auto; cursor: pointer; border: 1px solid rgba(35,43,45,.18);
+      background: rgba(255,255,255,.45); color: var(--ink); height: 28px; font-size: 12px;
+    }
+    .row button:hover { background: rgba(217,139,66,.3); }
+    .seed-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px; margin-top: 10px; }
+    .seed-row input {
+      pointer-events: auto; min-width: 0; padding: 8px; border: 1px solid rgba(35,43,45,.2);
+      background: rgba(255,255,255,.55); color: var(--ink); font: inherit; font-size: 10px; letter-spacing: .1em;
+    }
+    .seed-row button {
+      pointer-events: auto; cursor: pointer; border: 1px solid rgba(35,43,45,.18);
+      background: rgba(255,255,255,.45); color: var(--ink); padding: 0 9px;
+      font: inherit; font-size: 9px; letter-spacing: .08em;
+    }
+    .seed-row button:hover { background: rgba(217,139,66,.3); }
+    .settings-foot { margin-top: 14px; font-size: 9px; color: #8a918e; letter-spacing: .06em; line-height: 1.6; }
+
+    /* ---------- Survival HUD, missions and road map ---------- */
+    .ui-hidden { display: none !important; }
+    #survival {
+      position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(52px, 8vh, 82px);
+      z-index: 9; width: 190px; padding: 9px 11px; pointer-events: none;
+      background: rgba(243,241,234,.50); border: 1px solid rgba(35,43,45,.15);
+      backdrop-filter: blur(4px); color: var(--ink);
+    }
+    .surv-head {
+      display: flex; justify-content: space-between; font-size: 9px;
+      letter-spacing: .18em; margin-bottom: 7px; color: rgba(35,43,45,.72);
+    }
+    #surv-level { color: var(--accent); font-weight: 700; }
+    .meter { margin-bottom: 6px; }
+    .meter label {
+      display: flex; justify-content: space-between; font-size: 8px;
+      letter-spacing: .12em; color: #6b7472; margin-bottom: 3px;
+    }
+    .meter .bar, #xp-track, #mission-track {
+      height: 6px; overflow: hidden; background: rgba(35,43,45,.14);
+    }
+    .meter .bar i, #xp-track i, #mission-track i {
+      display: block; height: 100%; width: 100%; transition: width .2s;
+    }
+    #fuel-bar { background: #d98b42; }
+    #condition-bar { background: #5f9c7d; }
+    #xp-track { height: 3px; margin-top: 8px; }
+    #xp-bar { background: #4f7f9a; }
+    #mission {
+      position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(188px, 26vh, 252px);
+      z-index: 9; width: 190px; padding: 9px 11px; pointer-events: none;
+      background: rgba(35,43,45,.62); color: #f3f1ea; border: 1px solid rgba(243,241,234,.18);
+      backdrop-filter: blur(4px);
+    }
+    .mission-title {
+      display: flex; justify-content: space-between; font-size: 8px;
+      letter-spacing: .16em; color: #d9bfa1; margin-bottom: 4px;
+    }
+    #mission-text { font-size: 10px; line-height: 1.35; margin-bottom: 7px; }
+    #mission-track { background: rgba(243,241,234,.18); }
+    #mission-bar { background: var(--accent); }
+    #mission-reward { font-size: 8px; letter-spacing: .12em; margin-top: 5px; color: #c6d2ce; }
+    #minimap-wrap {
+      position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(52px, 8vh, 82px);
+      z-index: 8; width: 190px; pointer-events: none;
+      background: rgba(243,241,234,.50); border: 1px solid rgba(35,43,45,.15);
+      backdrop-filter: blur(4px);
+    }
+    #minimap { display: block; width: 100%; height: 122px; }
+    .map-label {
+      display: flex; justify-content: space-between; padding: 4px 8px;
+      font-size: 8px; letter-spacing: .14em; color: #6b7472;
+      border-top: 1px solid rgba(35,43,45,.10);
+    }
+    #toast {
+      position: fixed; left: 50%; top: 12%; transform: translateX(-50%);
+      z-index: 12; pointer-events: none; opacity: 0; transition: opacity .25s;
+      padding: 8px 18px; background: rgba(35,43,45,.78); color: #f3f1ea;
+      font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; }
+    #mission-extra {
+      margin-top: 5px; font-size: 8px; letter-spacing: .10em;
+      color: #f0c68f; min-height: 10px;
+    }
+    #impact {
+      position: fixed; inset: 0; z-index: 7; pointer-events: none;
+      opacity: 0; transition: opacity .18s;
+      background: radial-gradient(120% 100% at 50% 50%, transparent 42%, rgba(190,54,34,.42) 100%);
+    }
+    #impact.show { opacity: 1; transition: opacity .04s; }
+    body.map-off #minimap-wrap { display: none; }
+    body.map-off #survival { top: clamp(52px, 8vh, 82px); }
+    body.map-on #survival { top: clamp(196px, 26vh, 262px); }
+    body.map-on #mission { top: clamp(330px, 41vh, 424px); }
+
+    /* ---------- Touch controls ---------- */
+    #touch { position: fixed; inset: auto 0 0 0; z-index: 10; display: none; padding: 0 18px 22px; justify-content: space-between; }
+    .tgroup { display: flex; gap: 12px; }
+    .tbtn {
+      pointer-events: auto; width: 68px; height: 68px; border-radius: 50%;
+      background: rgba(243,241,234,.42); border: 1px solid rgba(35,43,45,.2);
+      color: rgba(35,43,45,.8); font-size: 22px; display: grid; place-items: center;
+      backdrop-filter: blur(4px); touch-action: none;
+    }
+    .tbtn.active { background: rgba(217,139,66,.6); }
+    .tbtn small {
+      display: block; font-size: 9px; letter-spacing: .12em;
+      text-transform: uppercase; margin-top: 2px; opacity: .7;
+    }
+    #gear-val {
+      display: inline-block; min-width: 13px; margin-right: 5px;
+      color: #d98b42; font-size: .42em; vertical-align: .18em;
+      letter-spacing: .06em;
+    }
+    #speed-control-wrap {
+      position: fixed; left: 50%; bottom: 104px; z-index: 10;
+      transform: translateX(-50%); display: none; align-items: center; gap: 8px;
+      padding: 7px 11px; border-radius: 20px; touch-action: none;
+      background: rgba(243,241,234,.38); border: 1px solid rgba(35,43,45,.2);
+      backdrop-filter: blur(5px); color: rgba(35,43,45,.85);
+    }
+    #speed-control { width: min(46vw, 230px); accent-color: #d98b42; touch-action: none; }
+    #speed-control-wrap .ctl-label { font-size: 8px; letter-spacing: .12em; opacity: .7; }
+    #speed-target { min-width: 52px; font-size: 9px; letter-spacing: .05em; text-align: right; }
+    #speed-control-wrap button {
+      border: 1px solid rgba(35,43,45,.25); border-radius: 12px;
+      background: rgba(255,255,255,.45); color: rgba(35,43,45,.9);
+      padding: 5px 8px; font-size: 8px; letter-spacing: .08em;
+    }
+    #speed-control-wrap button:active { background: rgba(217,139,66,.55); }
+    @media (hover: none) and (pointer: coarse) {
+      #touch { display: flex; }
+      #speed-control-wrap { display: flex; }
+      .tbtn { width: 82px; height: 82px; }
+      #panel button { min-height: 42px; }
+    }
+    body.mobile-ui #touch { display: flex; }
+    body.mobile-ui #speed-control-wrap { display: flex; }
+    @media (max-width: 700px) {
+      #hud { padding: 12px; }
+      #panel button { min-width: 112px; padding: 8px; font-size: 9px; }
+      #touch { padding: 0 12px 16px; }
+      .tgroup { gap: 10px; }
+      .brand { letter-spacing: .24em; }
+    }
+    @media (max-height: 480px) and (orientation: landscape) {
+      #panel { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62vw; }
+      #panel button { min-width: 96px; min-height: 30px; }
+      #touch { padding-bottom: 10px; }
+      .tbtn { width: 66px; height: 66px; }
+    }
+
+    /* Moto G34-class landscape: ~1600x720. Driven by JS so it can be tested
+       with ?compact=1 even from a smaller desktop window. */
+    body.compact-landscape #hud { padding: 9px 11px; }
+    body.compact-landscape .brand { font-size: 11px; letter-spacing: .2em; }
+    body.compact-landscape #panel {
+      flex-direction: row; flex-wrap: wrap; justify-content: flex-end;
+      gap: 4px; max-width: 74vw;
+    }
+    body.compact-landscape #panel button {
+      min-width: 76px; min-height: 26px; padding: 4px 6px;
+      font-size: 8px; letter-spacing: .06em; text-align: center;
+    }
+    body.compact-landscape #panel button[data-act="config"] { min-width: 62px; }
+    body.compact-landscape #speed-num { font-size: 50px; }
+    body.compact-landscape .speed small { font-size: 10px; }
+    body.compact-landscape .trip { font-size: 9px; line-height: 1.5; }
+    body.compact-landscape #touch { padding: 0 11px 9px; }
+    body.compact-landscape #speed-control-wrap { bottom: 80px; padding: 5px 8px; gap: 6px; }
+    body.compact-landscape #speed-control { width: min(34vw, 190px); }
+    body.compact-landscape #speed-control-wrap button { font-size: 7px; padding: 4px 6px; }
+    body.compact-landscape .tgroup { gap: 8px; }
+    body.compact-landscape .tbtn { width: 60px; height: 60px; font-size: 18px; }
+    body.compact-landscape .tbtn small { font-size: 7px; margin-top: 0; letter-spacing: .06em; }
+    body.compact-landscape .settings-card { max-height: 94vh; padding: 10px 14px 12px; }
+    body.compact-landscape .row { padding: 5px 0; }
+    body.compact-landscape .settings-foot { margin-top: 8px; }
+    body.compact-landscape .tabs button { font-size: 7px; padding: 5px 1px 7px; }
+    body.compact-landscape #minimap-wrap { width: 150px; }
+    body.compact-landscape #minimap { height: 92px; }
+    body.compact-landscape #survival,
+    body.compact-landscape #mission { width: 150px; padding: 6px 8px; }
+    body.compact-landscape .surv-head { font-size: 7px; margin-bottom: 4px; }
+    body.compact-landscape .meter { margin-bottom: 4px; }
+    body.compact-landscape .meter label { font-size: 7px; }
+    body.compact-landscape #mission-text { font-size: 8px; }
+    body.compact-landscape .mission-title,
+    body.compact-landscape #mission-reward { font-size: 7px; }
+    body.map-on.compact-landscape #survival { top: 174px; }
+    body.map-on.compact-landscape #mission { top: 284px; }
+    body.map-off.compact-landscape #mission { top: 158px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="grade"></div>
+  <div id="grain"></div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div class="brand">quiet roads</div>
+      <div id="panel">
+        <button data-act="config">CONFIG · T</button>
+        <button data-act="world">LOCATION · <span id="world-val">HILLS</span></button>
+        <button data-act="road">ROAD · <span id="road-val">NORMAL</span></button>
+        <button data-act="style">SEASON · <span id="style-val">SUNNY</span></button>
+        <button data-act="vehicle">VEHICLE · <span id="vehicle-val">SEDAN</span></button>
+        <button data-act="view">VIEW · <span id="view-val">CHASE</span></button>
+        <button data-act="auto">AUTO · <span id="auto-val">OFF</span></button>
+        <button data-act="sound">SOUND · <span id="sound-val">ON</span></button>
+        <button data-act="traffic">TRAFFIC · <span id="traffic-val">BUSY</span></button>
+        <button data-act="mode">MODE · <span id="mode-val">CRUISE</span></button>
+        <button data-act="map">MAP · <span id="map-val">ON</span></button>
+        <button data-act="race">MISSION · <span id="race-val">NEW</span></button>
+      </div>
+    </div>
+    <div class="hud-bottom">
+      <div class="speed"><span id="gear-val">N</span><span id="speed-num">0</span><small>km/h</small></div>
+      <div class="trip">distance<br><span id="trip-dist">0.00 km</span></div>
+    </div>
+  </div>
+
+  <div id="minimap-wrap" class="ui-hidden">
+    <canvas id="minimap" width="380" height="244"></canvas>
+    <div class="map-label"><span>ROAD MAP</span><span id="map-dist">0.00 km</span></div>
+  </div>
+
+  <div id="survival" class="ui-hidden">
+    <div class="surv-head"><span>SURVIVAL</span><span id="surv-level">LV 1</span></div>
+    <div class="meter">
+      <label><span>FUEL</span><span id="fuel-val">100%</span></label>
+      <div class="bar"><i id="fuel-bar"></i></div>
+    </div>
+    <div class="meter">
+      <label><span>CONDITION</span><span id="condition-val">100%</span></label>
+      <div class="bar"><i id="condition-bar"></i></div>
+    </div>
+    <div id="xp-track"><i id="xp-bar"></i></div>
+  </div>
+
+  <div id="mission" class="ui-hidden">
+    <div class="mission-title"><span>MISSION</span><span id="mission-type">REACH</span></div>
+    <div id="mission-text">Drive to the beacon.</div>
+    <div id="mission-track"><i id="mission-bar"></i></div>
+    <div id="mission-extra"></div>
+    <div id="mission-reward">+80 XP</div>
+  </div>
+  <div id="toast"></div>
+  <div id="impact"></div>
+
+  <div id="touch">
+    <div class="tgroup">
+      <div class="tbtn" data-key="a">&#8592;<small>left</small></div>
+      <div class="tbtn" data-key="d">&#8594;<small>right</small></div>
+    </div>
+    <div class="tgroup">
+      <div class="tbtn" data-key="s">&#8595;<small>brake / rev</small></div>
+      <div class="tbtn" data-key="w">&#8593;<small>drive</small></div>
+    </div>
+  </div>
+
+  <div id="speed-control-wrap">
+    <span class="ctl-label">SPEED</span>
+    <input id="speed-control" type="range" min="-40" max="150" step="5" value="0"
+           aria-label="speed control, negative values reverse">
+    <span id="speed-target">OFF</span>
+    <button id="reverse-btn" type="button">R · REV</button>
+    <button id="sky-btn" type="button"><span id="sky-val">SUN</span> SKY</button>
+    <button id="place-btn" type="button">ENV · <span id="place-val">HILLS</span></button>
+  </div>
+
+  <div id="settings" class="hidden">
+    <div class="settings-card">
+      <div class="settings-head">
+        <div class="settings-title"><b>quiet roads</b> &nbsp;/&nbsp; configuration</div>
+        <button id="settings-close" aria-label="close configuration">&times;</button>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="world">WORLD</button>
+        <button class="tab" data-tab="style">STYLE</button>
+        <button class="tab" data-tab="vehicle">VEHICLE</button>
+        <button class="tab" data-tab="survival">SURVIVAL</button>
+      </div>
+
+      <div class="tabpage active" data-page="world">
+        <div class="row">
+          <label>location</label>
+          <button data-set="world" data-dir="-1">&#9668;</button>
+          <span class="val" id="world-config-val">HILLS</span>
+          <button data-set="world" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>road style</label>
+          <button data-set="road" data-dir="-1">&#9668;</button>
+          <span class="val" id="road-config-val">NORMAL</span>
+          <button data-set="road" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>season</label>
+          <button data-set="style" data-dir="-1">&#9668;</button>
+          <span class="val" id="style-config-val">SUNNY</span>
+          <button data-set="style" data-dir="1">&#9658;</button>
+        </div>
+        <div class="seed-row">
+          <input id="seed-code" spellcheck="false" aria-label="world code" />
+          <button id="seed-copy">COPY</button>
+          <button id="seed-generate">GENERATE</button>
+        </div>
+        <div class="settings-foot">Paste a code to revisit the same landscape, or generate a fresh seed.</div>
+      </div>
+
+      <div class="tabpage" data-page="style">
+        <div class="row">
+          <label>season</label>
+          <button data-set="style" data-dir="-1">&#9668;</button>
+          <span class="val" id="style-config-2">SUNNY</span>
+          <button data-set="style" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>autodrive</label>
+          <button data-set="auto" data-dir="-1">&#9668;</button>
+          <span class="val" id="auto-config-val">OFF</span>
+          <button data-set="auto" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>view</label>
+          <button data-set="view" data-dir="-1">&#9668;</button>
+          <span class="val" id="view-config-val">CHASE</span>
+          <button data-set="view" data-dir="1">&#9658;</button>
+        </div>
+      </div>
+
+      <div class="tabpage" data-page="vehicle">
+        <div class="row">
+          <label>vehicle</label>
+          <button data-set="vehicle" data-dir="-1">&#9668;</button>
+          <span class="val" id="vehicle-config-val">SEDAN</span>
+          <button data-set="vehicle" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>sound</label>
+          <button data-set="sound" data-dir="0">TOGGLE</button>
+          <span class="val" id="sound-config-val">ON</span>
+          <button data-set="sound" data-dir="0">TOGGLE</button>
+        </div>
+        <div class="settings-foot">Indian-market-inspired cars and bikes: Hero, Bajaj, Royal Enfield, TVS, KTM, Maruti, Mahindra and Suzuki. All geometry is original.</div>
+      </div>
+
+      <div class="tabpage" data-page="survival">
+        <div class="row">
+          <label>game mode</label>
+          <button data-set="mode" data-dir="-1">&#9668;</button>
+          <span class="val" id="mode-config-val">CRUISE</span>
+          <button data-set="mode" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>road map</label>
+          <button data-set="map" data-dir="-1">&#9668;</button>
+          <span class="val" id="map-config-val">ON</span>
+          <button data-set="map" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>traffic</label>
+          <button data-set="traffic" data-dir="0">TOGGLE</button>
+          <span class="val" id="traffic-config-val">BUSY</span>
+          <button data-set="traffic" data-dir="0">TOGGLE</button>
+        </div>
+        <div class="row">
+          <label>traffic density</label>
+          <button data-set="traffic-density" data-dir="-1">&#9668;</button>
+          <span class="val" id="traffic-density-val">BUSY</span>
+          <button data-set="traffic-density" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>active mission</label>
+          <button id="mission-new" data-dir="0">NEW</button>
+          <span class="val" id="mission-config-val">REACH</span>
+          <button id="mission-new-2" data-dir="0">NEW</button>
+        </div>
+        <div class="row">
+          <label>racing</label>
+          <button id="race-new" data-dir="0">START RACE</button>
+          <span class="val" id="race-config-val">READY</span>
+          <button id="race-new-2" data-dir="0">START RACE</button>
+        </div>
+        <div class="settings-foot">Survival adds fuel, condition, XP levels and pickups. Traffic can be toggled with <b>L</b>; press <b>K</b> to start a checkpoint race, <b>J</b> for the next mission and <b>H</b> for the map.</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay">
+    <div class="card">
+      <div class="logo">quiet roads</div>
+      <div class="tagline">endless driving, no destination</div>
+      <div class="rule"></div>
+      <div class="controls">
+        <div><b>W / &uarr;</b> accelerate</div>
+        <div><b>S / &darr;</b> brake, then hold to reverse</div>
+        <div><b>SHIFT</b> reverse speed preset</div>
+        <div><b>A D / &larr; &rarr;</b> steer</div>
+        <div><b>C</b> chase / hood / cabin / drone</div>
+        <div><b>V</b> change vehicle</div>
+        <div><b>Z X / O</b> change location</div>
+        <div><b>I</b> next environment preset</div>
+        <div><b>B N</b> change road style</div>
+        <div><b>E Q / U</b> season &amp; sun/moon sky</div>
+        <div><b>F / G</b> autodrive mode</div>
+        <div><b>L</b> traffic &nbsp; <b>K</b> checkpoint race</div>
+        <div><b>P</b> survival &nbsp; <b>H</b> map &nbsp; <b>J</b> mission</div>
+        <div><b>MOBILE</b> speed slider · REV · SKY · ENV</div>
+        <div><b>T</b> settings &nbsp; <b>M</b> mute</div>
+        <div><b>R</b> restart &nbsp; <b>Esc</b> pause</div>
+      </div>
+      <button class="begin" id="begin">begin</button>
+      <div class="foot">An original, lightweight WebGL prototype.<br>No accounts, no tracking, no downloads.</div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

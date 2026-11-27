@@ -1,0 +1,111 @@
+# Quiet Roads
+
+An original, lightweight **open-world driving** browser game inspired by the *feel* of Slow Roads:
+procedural winding road, rolling hills, pine trees, fog, cinematic cameras, fifteen detailed vehicles,
+AI traffic, checkpoint races, optional survival missions and a live road map. All textures and
+geometry are generated in code by the scripts in `tools/` — nothing is copied from Slow Roads or
+any other game.
+
+## Run locally
+
+```bash
+cd quiet-roads
+python -m http.server 8080
+# open http://localhost:8080
+```
+
+A local server is required because the game uses ES modules and an import map.
+
+To regenerate the textures after changing a generator:
+
+```bash
+python tools/generate_textures.py
+python tools/generate_trees.py
+python tools/generate_sky.py
+```
+
+Controls: **W/S or ↑/↓** accelerate/brake (hold S past a stop to reverse), **A/D or ←/→** steer,
+**Shift** toggles a reverse speed preset, **C** cycles four views (CHASE / HOOD / CABIN / DRONE),
+**V** cycles fifteen vehicles, **Z/X** location, **I** next environment preset, **B/N** road style,
+**E/Q** season, **U** toggles sun/moon sky, **F/G** autodrive OFF/CRUISE/SPORT, **P** survival mode,
+**H** road map, **L** traffic on/off, **J** next mission, **K** checkpoint race, **T** settings,
+**M** mute, **R** restart, **Esc** pause.
+The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL tabs with traffic density, race controls
+and a shareable world code.
+A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
+change settings, Back toggles survival, L3 toggles the map and R3 starts a race. The top-right
+panel has buttons for every option. Phones get big pointer-captured steering/pedal buttons plus a
+signed speed slider (negative = reverse), REV, SKY and ENV shortcuts. `?mobile=1` forces that
+layout in a desktop browser for testing; landscape phones and `?compact=1` use the compact HUD.
+
+## How it works
+
+| Piece | Approach |
+|---|---|
+| Rendering | Three.js r160 from a CDN (`importmap`), one WebGL canvas, PMREM environment reflections, ACES tone mapping, 2048 px soft shadows and optional CDN bloom |
+| Road | Deterministic sine-based centreline; ribbon mesh rebuilt in 250 m chunks |
+| Terrain | Tiled grass + normal map, distance-blended near/far detail, vertex tint, height-aware haze |
+| Road | Tiled asphalt + normal map and worn paint texture, real UVs along the ribbon |
+| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, textured rocks, posts; night-only studs and lamp posts |
+| Sky | Procedural cloud layer, sun glow, star field, moon sprite, height-aware haze |
+| Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Clearcoat paint, glass, treaded tyres, rims, lights, interiors; added driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
+| Camera | Four vehicle-aware modes: smoothed chase, bonnet/fairing, locked rider/driver seat and a high DRONE view; distances, height and FOV adapt to vehicle and speed |
+| Driving | Signed speed: hold brake past zero to reverse, or use the slider/Shift preset. Per-vehicle acceleration, top speed and reverse limit; curvature-compensated steering; OFF/CRUISE/SPORT autodrive that yields instantly to player input |
+| Traffic | Original cars, bikes, vans, trucks and autos with four densities (OFF / LIGHT / BUSY / RUSH), lane following, wheel spin and collision damage feedback |
+| Racing | Checkpoint gates, a rival car, timed gate runs, chase missions, clean-driving goals and XP rewards |
+| Survival | Toggleable fuel and vehicle-condition drain, off-road wear, traffic impacts, roadside fuel/repair/supply pickups, repeating missions, XP and levelling with a full-service bonus |
+| Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button |
+| World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming |
+| Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |
+| Share codes | URL hash and settings dialog store location, road, season, vehicle, seed, survival mode and traffic density (`-T0` to `-T3`); old codes without the suffix still load; `GENERATE` makes a fresh landscape |
+| Controls | Keyboard, standard gamepad, and large pointer-captured touch buttons; responsive portrait plus a dedicated Moto G34-class landscape layout (`?compact=1` to test) |
+| Audio | Procedural WebAudio engine, wind and tyre noise, pitched per vehicle — no sound files |
+| Grade | Subtle CSS vignette + film grain, optional bloom, impact flash and camera shake |
+| Assets | 21 procedural WebP textures generated locally (~207 KB total) + Three.js, RoomEnvironment and optional bloom addons from CDN |
+
+Chunks behind the car are disposed and chunks ahead are generated, so the world is endless
+without ever growing memory usage.
+
+## Deploy to Render (free, no VPS needed)
+
+1. Push this folder to a GitHub/GitLab repo.
+2. Render Dashboard → **New → Blueprint**, pick that repo. It reads `render.yaml`.
+3. Create the **Static Site**. It deploys to a global CDN with free TLS.
+
+Or create it manually: **New → Static Site**, root directory = repo root,
+Build Command = `echo skip` (or leave blank), Publish Directory = `.`.
+
+### Why Static Site and not a free Web Service?
+
+| | Static Site (recommended) | Free Web Service |
+|---|---|---|
+| Cost | $0 | $0 |
+| Cold starts | none (always served from CDN) | spins down after 15 min idle, ~1 min wake-up |
+| RAM / CPU | browser only | 512 MB shared |
+| Filesystem | CDN | ephemeral, lost on restart |
+| Good for | 100% client-side games | APIs, multiplayer servers |
+
+A free Render web service is *not* a VPS: 0.1 CPU / 512 MB, 750 free instance-hours/month,
+and it sleeps when idle. Render Postgres on the free plan expires after 30 days. Keep the game
+client-side and you avoid all of those limits.
+
+If you later add multiplayer or leaderboards, put a small Node/WebSocket service behind it;
+upgrade that service to a paid plan when you need it always-on.
+
+## Honest scope
+
+This is an original prototype, not a clone of Slow Roads. It now has textured surfaces,
+atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen detailed vehicles with interiors
+and headlights, environment reflections, four locations, four road styles, shareable seeded codes,
+autodrive modes, survival resources, AI traffic, checkpoint races, a live road map with traffic,
+gamepad/touch controls, procedural audio, night lighting and a cinematic grade with optional bloom.
+A fully polished commercial driving game would still need:
+
+- sculpted vehicle bodies and formally licensed vehicle designs
+- deeper physics, destructible damage and smarter traffic behaviour
+- more biomes, authored structures and higher-detail tree/rock models
+- stronger post-processing such as SSAO, motion blur and tuned HDR grading
+- render scale / view distance / detail / FPS cap / key-remap settings
+
+Slow Roads is licensed **CC BY-NC-ND 4.0**: don't copy its code, models, textures, or branding.
+This project is written from scratch and should stay that way.

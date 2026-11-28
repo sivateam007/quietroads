@@ -273,6 +273,7 @@
     #combat-mission-track { height: 4px; background: rgba(243,241,234,.18); }
     #combat-mission-bar { display: block; height: 100%; width: 0; background: #d9b16c; transition: width .2s; }
     #combat-mission-reward { font-size: 8px; letter-spacing: .12em; margin-top: 5px; color: #c6d2ce; }
+    body.map-on #combat-mission { top: clamp(200px, 28vh, 268px); }
     .combat-meter { margin-bottom: 5px; }
     .combat-meter label {
       display: flex; justify-content: space-between; font-size: 8px;
@@ -517,6 +518,7 @@
     body.compact-landscape #mission-reward { font-size: 7px; }
     body.map-on.compact-landscape #survival { top: 174px; }
     body.map-on.compact-landscape #mission { top: 284px; }
+    body.map-on.compact-landscape #combat-mission { top: 158px; }
     body.map-off.compact-landscape #mission { top: 158px; }
     body.compact-landscape #combat-hud { width: 170px; bottom: 82px; padding: 6px 8px; }
     body.compact-landscape .combat-head { font-size: 7px; margin-bottom: 4px; }

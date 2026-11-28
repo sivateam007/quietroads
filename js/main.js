@@ -6,6 +6,11 @@ import * as THREE from 'three';
    HDRI lighting come from CC0 Poly Haven assets (see assets/cc0/SOURCES.md).
 ------------------------------------------------------------------ */
 
+/* Experimental combat/survival layer. Kept behind a flag while it is built in
+   stages so the original driving game stays stable: add ?combat=1 to try it. */
+const URL_PARAMS = new URLSearchParams(location.search);
+const COMBAT_ENABLED = URL_PARAMS.get('combat') === '1';
+
 const CFG = {
   step: 2.5,             // distance between road samples (metres)
   chunkLength: 250,      // must be an exact multiple of step
@@ -15,12 +20,9 @@ const CFG = {
   maxSpeed: 42,          // m/s (~150 km/h)
   fogNear: 70,
   fogFar: 520,
+  worldHalfWidth: COMBAT_ENABLED ? 1200 : 420,
+  roamHalfWidth: COMBAT_ENABLED ? 900 : 260,
 };
-
-/* Experimental combat/survival layer. Kept behind a flag while it is built in
-   stages so the original driving game stays stable: add ?combat=1 to try it. */
-const URL_PARAMS = new URLSearchParams(location.search);
-const COMBAT_ENABLED = URL_PARAMS.get('combat') === '1';
 
 /* Original seasonal presets. Only the numbers change — no borrowed art. */
 const STYLES = [
@@ -630,7 +632,7 @@ function treeMaterial(map, normalMap) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vTreeDepth;\nuniform sampler2D noiseMap;')
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
-        float treeFade = 1.0 - smoothstep(200.0, 420.0, vTreeDepth);
+        float treeFade = 1.0 - smoothstep(${COMBAT_ENABLED ? '420.0, 1150.0' : '200.0, 420.0'}, vTreeDepth);
         float treeNoise = texture2D(noiseMap, gl_FragCoord.xy / 256.0).r;
         if (treeNoise > treeFade) discard;`);
   };
@@ -689,6 +691,13 @@ const geoLampPole = new THREE.BoxGeometry(0.13, 5.4, 0.13);
 const geoLampArm = new THREE.BoxGeometry(1.10, 0.11, 0.13);
 const geoStreetLamp = new THREE.BoxGeometry(0.72, 0.13, 0.30);
 
+/* Seeded open-country ruins. Shared geometry keeps the larger combat area cheap. */
+const matRuin = new THREE.MeshStandardMaterial({ color: 0x9d968a, roughness: 0.94 });
+const matRuinDark = new THREE.MeshStandardMaterial({ color: 0x5d5b55, roughness: 0.9 });
+const geoRuinSlab = new THREE.BoxGeometry(8, 0.4, 8);
+const geoRuinWall = new THREE.BoxGeometry(7.4, 2.6, 0.55);
+const geoRuinTower = new THREE.CylinderGeometry(0.55, 0.92, 7.5, 6);
+
 /* Original low-poly practice targets for the combat layer. Shared across all
    chunks, so no geometry is disposed when a chunk scrolls away. */
 const dummyGeo = {
@@ -730,7 +739,13 @@ const LOOT_KINDS = ['AMMO', 'HEALTH', 'ARMOUR', 'XP'];
 let LAYERS = [];
 function updateLayers() {
   LAYERS = [CFG.halfWidth, CFG.halfWidth + 3, CFG.halfWidth + 12, CFG.halfWidth + 38,
-    CFG.halfWidth + 85, CFG.halfWidth + 165, CFG.halfWidth + 270, CFG.halfWidth + 420];
+    CFG.halfWidth + 85, CFG.halfWidth + 165, CFG.halfWidth + 270];
+  if (COMBAT_ENABLED) {
+    LAYERS.push(CFG.halfWidth + 420, CFG.halfWidth + 620, CFG.halfWidth + 900,
+      CFG.halfWidth + CFG.worldHalfWidth);
+  } else {
+    LAYERS.push(CFG.halfWidth + CFG.worldHalfWidth);
+  }
 }
 const SIDES = [-1, 1];
 const _warm = new THREE.Color(), _snow = new THREE.Color(), _gravel = new THREE.Color();
@@ -882,7 +897,7 @@ function buildChunk(index) {
   /* roadside vegetation: alpha-cutout imposters, instanced for cheap draw calls */
   const w = WORLDS[worldIndex];
   const rand = mulberry(index * 7919 + 1337 + hashSeed(worldSeed));
-  const TREE_COUNT = w.trees;
+  const TREE_COUNT = Math.round(w.trees * (COMBAT_ENABLED ? 3.4 : 1));
   const pines = new THREE.InstancedMesh(geoPine, matPine, TREE_COUNT);
   const broads = new THREE.InstancedMesh(geoBroad, matBroad, TREE_COUNT);
   const dummy = new THREE.Object3D();
@@ -892,7 +907,7 @@ function buildChunk(index) {
   for (let i = 0; i < TREE_COUNT; i++) {
     const s = start + rand() * CFG.chunkLength;
     const side = rand() < 0.5 ? -1 : 1;
-    const d = CFG.halfWidth + 11 + rand() * 95;
+    const d = CFG.halfWidth + 11 + rand() * (COMBAT_ENABLED ? 760 : 95);
     const p = sidePoint(s, side, d);
     p.y = groundY(p.x, p.z, p.y, d);
     const scale = 0.72 + rand() * 0.85;
@@ -958,12 +973,12 @@ function buildChunk(index) {
     group.add(m);
   }
 
-  const ROCKS = w.rocks;
+  const ROCKS = Math.round(w.rocks * (COMBAT_ENABLED ? 3 : 1));
   const rocks = new THREE.InstancedMesh(geoRock, matRock, ROCKS);
   for (let i = 0; i < ROCKS; i++) {
     const s = start + rand() * CFG.chunkLength;
     const side = rand() < 0.5 ? -1 : 1;
-    const d = CFG.halfWidth + 6 + rand() * 120;
+    const d = CFG.halfWidth + 6 + rand() * (COMBAT_ENABLED ? 880 : 120);
     const p = sidePoint(s, side, d);
     p.y = groundY(p.x, p.z, p.y, d);
     const sc = 0.5 + rand() * 1.8;
@@ -979,6 +994,52 @@ function buildChunk(index) {
   rocks.castShadow = true;
   group.add(rocks);
   if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+
+  /* Combat open area: sparse instanced ruins give the wider country landmarks
+     without adding per-building draw calls to every chunk. */
+  if (COMBAT_ENABLED) {
+    const RUINS = 2 + Math.floor(rand() * 3);
+    const slabs = new THREE.InstancedMesh(geoRuinSlab, matRuin, RUINS);
+    const walls = new THREE.InstancedMesh(geoRuinWall, matRuin, RUINS * 4);
+    const towers = new THREE.InstancedMesh(geoRuinTower, matRuinDark, RUINS);
+    let wallN = 0;
+    for (let i = 0; i < RUINS; i++) {
+      const s = start + 24 + rand() * (CFG.chunkLength - 48);
+      const side = rand() < 0.5 ? -1 : 1;
+      const d = CFG.halfWidth + 140 + rand() * (CFG.roamHalfWidth - 200);
+      const p = sidePoint(s, side, d);
+      const baseY = groundY(p.x, p.z, p.y, d);
+      const angle = rand() * Math.PI * 2;
+      const scale = 0.75 + rand() * 0.9;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const place = (localX, localZ, y, ry, sx = scale, sy = scale, sz = scale) => {
+        dummy.position.set(
+          p.x + localX * cos + localZ * sin, y,
+          p.z - localX * sin + localZ * cos
+        );
+        dummy.rotation.set(0, ry, 0);
+        dummy.scale.set(sx, sy, sz);
+        dummy.updateMatrix();
+        return dummy.matrix;
+      };
+      slabs.setMatrixAt(i, place(0, 0, baseY + 0.2 * scale, angle));
+      const wallY = baseY + 1.3 * scale;
+      walls.setMatrixAt(wallN++, place(0, -3.7 * scale, wallY, angle));
+      walls.setMatrixAt(wallN++, place(0, 3.7 * scale, wallY, angle));
+      walls.setMatrixAt(wallN++, place(-3.7 * scale, 0, wallY, angle + Math.PI / 2));
+      walls.setMatrixAt(wallN++, place(3.7 * scale, 0, wallY, angle + Math.PI / 2));
+      const towerScale = 0.8 + rand() * 0.6;
+      towers.setMatrixAt(i, place(0, 0, baseY + 3.75 * scale * towerScale, angle,
+        scale * 0.9, scale * towerScale, scale * 0.9));
+    }
+    walls.count = wallN;
+    for (const m of [slabs, walls, towers]) {
+      m.instanceMatrix.needsUpdate = true;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      group.add(m);
+    }
+  }
 
   const POSTS = Math.ceil(CFG.chunkLength / 22) * 2;
   const posts = new THREE.InstancedMesh(geoPost, matPost, POSTS);
@@ -1097,6 +1158,7 @@ const chunks = new Map();
 const SHARED_GEO = new Set([
   geoPine, geoBroad, geoGrassCard, geoBushCard, geoRock, geoPost,
   geoRailPost, geoRailBeam, geoStud, geoLampPole, geoLampArm, geoStreetLamp,
+  geoRuinSlab, geoRuinWall, geoRuinTower,
   ...Object.values(dummyGeo),
 ]);
 function disposeChunk(chunk) {
@@ -1133,7 +1195,7 @@ function applyStyle() {
   matTerrain.roughnessMap = desertSurface ? TEX.sandR : TEX.grassR;
   matTerrain.normalScale.setScalar(desertSurface ? 0.70 : 1.0);
   scene.fog.color.setHex(st.fog);
-  scene.fog.density = st.density;
+  scene.fog.density = st.density * (COMBAT_ENABLED ? 0.72 : 1);
   sky.material.uniforms.topColor.value.setHex(st.sky);
   sky.material.uniforms.bottomColor.value.setHex(st.fog);
   sky.material.uniforms.sunDirection.value.set(...st.dir).normalize();
@@ -3768,7 +3830,7 @@ function updateSurvival(dt) {
 }
 
 function drawMap() {
-  if (!survival.active || !survival.mapVisible) return;
+  if ((!survival.active && !combat.enabled) || !survival.mapVisible) return;
   const ctx = mapCtx, w = mapCanvas.width, h = mapCanvas.height;
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(236,238,231,0.80)';
@@ -3782,9 +3844,11 @@ function drawMap() {
   const hdg = headingAt(state.s) + state.yaw;
   const fx = -Math.sin(hdg), fz = -Math.cos(hdg);
   const rx = Math.cos(hdg), rz = -Math.sin(hdg);
+  const mx = combat.enabled ? 0.11 : 0.32;
+  const my = combat.enabled ? 0.09 : 0.24;
   const project = (p) => {
     const dx = p.x - player.x, dz = p.z - player.z;
-    return [w / 2 + (dx * rx + dz * rz) * 0.32, h * 0.66 - (dx * fx + dz * fz) * 0.24];
+    return [w / 2 + (dx * rx + dz * rz) * mx, h * 0.66 - (dx * fx + dz * fz) * my];
   };
 
   ctx.beginPath();
@@ -3793,12 +3857,28 @@ function drawMap() {
     if (s === state.s - 700) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
   ctx.strokeStyle = 'rgba(55,66,68,0.55)';
-  ctx.lineWidth = 15;
+  ctx.lineWidth = combat.enabled ? 8 : 15;
   ctx.lineJoin = 'round';
   ctx.stroke();
   ctx.strokeStyle = 'rgba(250,248,240,0.95)';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = combat.enabled ? 2 : 3;
   ctx.stroke();
+
+  if (combat.enabled) {
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(120,105,80,0.38)';
+    ctx.lineWidth = 1;
+    for (const edge of [-CFG.roamHalfWidth, CFG.roamHalfWidth]) {
+      ctx.beginPath();
+      for (let s = state.s - 700; s <= state.s + 900; s += 25) {
+        const [x, y] = project(sidePoint(s, Math.sign(edge), Math.abs(edge)));
+        if (s === state.s - 700) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   for (const chunk of survival.pickupChunks.values()) {
     for (const item of chunk.items) {
@@ -3826,6 +3906,30 @@ function drawMap() {
     ctx.moveTo(x - 6, y);
     ctx.lineTo(x + 6, y);
     ctx.stroke();
+  }
+  if (combat.enabled) {
+    for (const d of combat.dummies) {
+      if (d.dead || !d.mesh.parent) continue;
+      const [x, y] = project(d.mesh.position);
+      if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
+      ctx.fillStyle = 'rgba(120,130,126,0.75)';
+      ctx.fillRect(x - 2, y - 2, 4, 4);
+    }
+    for (const e of combat.enemies) {
+      if (e.dead || !e.mesh.parent) continue;
+      const [x, y] = project(e.mesh.position);
+      if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
+      ctx.fillStyle = '#c2543e';
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const loot of combat.loot) {
+      const [x, y] = project(loot.mesh.position);
+      if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
+      ctx.fillStyle = '#d9b16c';
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    }
   }
   if (survival.mission && beacon.visible) {
     const [x, y] = project(beacon.position);
@@ -3856,11 +3960,12 @@ function drawMap() {
 
 function syncSurvivalUI() {
   const on = survival.active;
+  const mapOn = (on || combat.enabled) && survival.mapVisible;
   $('survival').classList.toggle('ui-hidden', !on);
   $('mission').classList.toggle('ui-hidden', !on);
-  $('minimap-wrap').classList.toggle('ui-hidden', !on || !survival.mapVisible);
-  document.body.classList.toggle('map-on', on && survival.mapVisible);
-  document.body.classList.toggle('map-off', on && !survival.mapVisible);
+  $('minimap-wrap').classList.toggle('ui-hidden', !mapOn);
+  document.body.classList.toggle('map-on', mapOn);
+  document.body.classList.toggle('map-off', !mapOn);
   $('mode-val').textContent = on ? 'SURVIVAL' : 'CRUISE';
   $('mode-config-val').textContent = on ? 'SURVIVAL' : 'CRUISE';
   $('map-val').textContent = survival.mapVisible ? 'ON' : 'OFF';
@@ -4084,7 +4189,8 @@ function trafficHit(v, closing) {
   const damage = clamp(4 + closing * 0.65, 5, 30);
   if (survival.active) survival.condition = clamp(survival.condition - damage, 0, 100);
   state.speed *= 0.36;
-  state.t = clamp(state.t + (state.t >= v.t ? 1 : -1) * 1.1, -260, 260);
+  state.t = clamp(state.t + (state.t >= v.t ? 1 : -1) * 1.1,
+    -CFG.roamHalfWidth, CFG.roamHalfWidth);
   state.shake = 0.55;
   state.collisions++;
   v.cooldown = 2.2;
@@ -4810,7 +4916,7 @@ function updateCar(dt) {
 
   state.s += state.speed * Math.cos(state.yaw) * dt;
   state.t -= state.speed * Math.sin(state.yaw) * dt;
-  state.t = clamp(state.t, -260, 260);
+  state.t = clamp(state.t, -CFG.roamHalfWidth, CFG.roamHalfWidth);
 
   const c = centerAt(state.s);
   const n = normalAt(state.s);

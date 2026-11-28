@@ -254,6 +254,7 @@
       display: flex; justify-content: space-between; font-size: 8px;
       letter-spacing: .12em; color: #e8a07a; margin-bottom: 6px;
     }
+    #wave-val { color: #f0c68f; font-weight: 700; }
     #hostiles-val { color: #ff9b73; font-weight: 700; }
     .combat-meter { margin-bottom: 5px; }
     .combat-meter label {
@@ -531,7 +532,10 @@
 
   <div id="combat-hud" class="ui-hidden">
     <div class="combat-head"><span>COMBAT</span><span id="combat-level">LV 1</span></div>
-    <div class="combat-threat"><span>HOSTILES</span><span id="hostiles-val">0</span></div>
+    <div class="combat-threat">
+      <span>WAVE <span id="wave-val">0</span></span>
+      <span>HOSTILES <span id="hostiles-val">0</span></span>
+    </div>
     <div class="combat-meter">
       <label><span>HEALTH</span><span id="health-val">100%</span></label>
       <div class="bar"><i id="health-bar"></i></div>

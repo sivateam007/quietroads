@@ -2084,6 +2084,7 @@ const combat = {
   autoFire: false, firing: false, aiming: false, kills: 0,
   target: null, damageDir: '', damageTimer: 0,
   dummies: [], enemies: [], loot: [],
+  wave: 0, waveTimer: 7, waveActive: false, waveQuota: 0, waveKills: 0,
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2167,6 +2168,8 @@ function syncCombatUI() {
   $('ammo-val').textContent = combat.ammo[combat.weapon];
   $('reserve-val').textContent = combat.reserve[combat.weapon];
   $('reload-val').textContent = combat.reloading ? 'RELOADING' : 'READY';
+  const wave = $('wave-val');
+  if (wave) wave.textContent = combat.wave;
   const hostiles = $('hostiles-val');
   if (hostiles) {
     hostiles.textContent = combat.enemies.filter((e) => !e.dead && e.mesh.parent).length;
@@ -2273,8 +2276,14 @@ function resetCombat() {
   combat.target = null;
   combat.kills = 0;
   combat.damageTimer = 0;
+  combat.wave = 0;
+  combat.waveTimer = 7;
+  combat.waveActive = false;
+  combat.waveQuota = 0;
+  combat.waveKills = 0;
   clearCombatFx();
   clearCombatLoot();
+  for (const e of [...combat.enemies]) if (e.wave) removeEnemy(e);
   resetDummies();
   resetEnemies();
   $('damage-dir').classList.remove('show');
@@ -2349,94 +2358,104 @@ function buildCombatDummies(group, index, start, rand) {
 }
 
 const RAIDER_HP = 120;
+function createRaider(group, index, slot, s, side, offset, rand, wave = false) {
+  const p = sidePoint(s, side, offset);
+  p.y = groundY(p.x, p.z, p.y, offset);
+  const n = normalAt(s);
+  const toRoad = new THREE.Vector3(-n.x * side, 0, -n.z * side).normalize();
+  const along = new THREE.Vector3(-toRoad.z, 0, toRoad.x);
+  const jitter = (rand() - 0.5) * 2.2;
+  const coverPos = p.clone().addScaledVector(toRoad, 0.95).addScaledVector(along, jitter);
+  const stand = p.clone().addScaledVector(toRoad, -0.75).addScaledVector(along, jitter);
+
+  const cover = new THREE.Mesh(geoRock, dummyMat.base);
+  cover.position.set(coverPos.x, p.y + 0.36, coverPos.z);
+  cover.scale.set(1.45, 0.45, 0.95);
+  cover.rotation.y = rand() * Math.PI;
+  cover.castShadow = true;
+  group.add(cover);
+
+  const raider = new THREE.Group();
+  raider.position.copy(stand);
+  raider.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
+  raider.userData.combatAimY = 1.12;
+
+  const base = new THREE.Mesh(dummyGeo.base, enemyMat.base);
+  base.position.y = 0.05;
+  raider.add(base);
+
+  const legs = new THREE.Mesh(dummyGeo.legs, enemyMat.legs);
+  legs.position.y = 0.48;
+  legs.userData.combatZone = 'legs';
+  legs.castShadow = true;
+  raider.add(legs);
+
+  const body = new THREE.Mesh(dummyGeo.body, enemyMat.body);
+  body.position.y = 1.08;
+  body.userData.combatZone = 'body';
+  body.castShadow = true;
+  raider.add(body);
+
+  for (const sideX of [-1, 1]) {
+    const arm = new THREE.Mesh(dummyGeo.arm, enemyMat.arm);
+    arm.position.set(sideX * 0.42, 1.08, 0);
+    arm.rotation.z = sideX * 0.16;
+    arm.userData.combatZone = 'body';
+    raider.add(arm);
+  }
+
+  const head = new THREE.Mesh(dummyGeo.head, enemyMat.head);
+  head.position.y = 1.78;
+  head.userData.combatZone = 'head';
+  head.castShadow = true;
+  raider.add(head);
+
+  const visor = new THREE.Mesh(dummyGeo.visor, enemyMat.visor);
+  visor.position.set(0, 1.79, -0.22);
+  visor.userData.combatZone = 'head';
+  raider.add(visor);
+
+  const weapon = new THREE.Mesh(dummyGeo.weapon, enemyMat.weapon);
+  weapon.position.set(0.28, 1.12, -0.38);
+  weapon.rotation.x = -0.10;
+  weapon.userData.combatZone = 'body';
+  raider.add(weapon);
+
+  const bonus = wave ? Math.min(60, (combat.wave - 1) * 18) : 0;
+  const hp = RAIDER_HP + bonus;
+  const record = {
+    mesh: raider, chunk: wave ? -1 : index, hp, maxHp: hp, dead: false, fall: 0,
+    baseY: stand.y, s, t: side * offset, index: slot, loot: null, wave,
+    home: p.clone(), spawn: stand.clone(), cover: coverPos.clone(), coverStand: stand.clone(),
+    coverMesh: cover, toRoad: toRoad.clone(), roadY: centerAt(s).y, d: offset,
+    state: 'patrol', sense: rand() * 0.2, los: false, alert: 0,
+    fireCooldown: 1.3 + rand() * 0.8, burst: 0, burstTimer: 0,
+    patrolPhase: rand() * Math.PI * 2, speed: 3.0 + rand() * 0.8 + (wave ? 0.3 : 0),
+    accuracy: clamp(0.80 + rand() * 0.10 + (wave ? Math.min(0.08, (combat.wave - 1) * 0.015) : 0), 0, 0.92),
+  };
+  raider.userData.combatTarget = { type: 'enemy', object: raider, ref: record };
+  combat.enemies.push(record);
+  group.add(raider);
+  return record;
+}
 function buildCombatEnemies(group, index, start, rand) {
   for (let i = 0; i < 2; i++) {
-    const s = start + 118 + i * 76 + rand() * 20;
-    const side = rand() < 0.5 ? -1 : 1;
-    const offset = CFG.halfWidth + 9 + rand() * 6;
-    const p = sidePoint(s, side, offset);
-    p.y = groundY(p.x, p.z, p.y, offset);
-    const n = normalAt(s);
-    const toRoad = new THREE.Vector3(-n.x * side, 0, -n.z * side).normalize();
-    const along = new THREE.Vector3(-toRoad.z, 0, toRoad.x);
-    const jitter = (rand() - 0.5) * 2.2;
-    const coverPos = p.clone().addScaledVector(toRoad, 0.95).addScaledVector(along, jitter);
-    const stand = p.clone().addScaledVector(toRoad, -0.75).addScaledVector(along, jitter);
-
-    const cover = new THREE.Mesh(geoRock, dummyMat.base);
-    cover.position.set(coverPos.x, p.y + 0.36, coverPos.z);
-    cover.scale.set(1.45, 0.45, 0.95);
-    cover.rotation.y = rand() * Math.PI;
-    cover.castShadow = true;
-    group.add(cover);
-
-    const raider = new THREE.Group();
-    raider.position.copy(stand);
-    raider.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
-    raider.userData.combatAimY = 1.12;
-
-    const base = new THREE.Mesh(dummyGeo.base, enemyMat.base);
-    base.position.y = 0.05;
-    raider.add(base);
-
-    const legs = new THREE.Mesh(dummyGeo.legs, enemyMat.legs);
-    legs.position.y = 0.48;
-    legs.userData.combatZone = 'legs';
-    legs.castShadow = true;
-    raider.add(legs);
-
-    const body = new THREE.Mesh(dummyGeo.body, enemyMat.body);
-    body.position.y = 1.08;
-    body.userData.combatZone = 'body';
-    body.castShadow = true;
-    raider.add(body);
-
-    for (const sideX of [-1, 1]) {
-      const arm = new THREE.Mesh(dummyGeo.arm, enemyMat.arm);
-      arm.position.set(sideX * 0.42, 1.08, 0);
-      arm.rotation.z = sideX * 0.16;
-      arm.userData.combatZone = 'body';
-      raider.add(arm);
-    }
-
-    const head = new THREE.Mesh(dummyGeo.head, enemyMat.head);
-    head.position.y = 1.78;
-    head.userData.combatZone = 'head';
-    head.castShadow = true;
-    raider.add(head);
-
-    const visor = new THREE.Mesh(dummyGeo.visor, enemyMat.visor);
-    visor.position.set(0, 1.79, -0.22);
-    visor.userData.combatZone = 'head';
-    raider.add(visor);
-
-    const weapon = new THREE.Mesh(dummyGeo.weapon, enemyMat.weapon);
-    weapon.position.set(0.28, 1.12, -0.38);
-    weapon.rotation.x = -0.10;
-    weapon.userData.combatZone = 'body';
-    raider.add(weapon);
-
-    const record = {
-      mesh: raider, chunk: index, hp: RAIDER_HP, dead: false, fall: 0,
-      baseY: stand.y, s, t: side * offset, index: i, loot: null,
-      home: p.clone(), spawn: stand.clone(), cover: coverPos.clone(), coverStand: stand.clone(),
-      toRoad: toRoad.clone(), roadY: centerAt(s).y, d: offset,
-      state: 'patrol', sense: rand() * 0.2, los: false, alert: 0,
-      fireCooldown: 1.3 + rand() * 0.8, burst: 0, burstTimer: 0,
-      patrolPhase: rand() * Math.PI * 2, speed: 3.0 + rand() * 0.8,
-      accuracy: 0.80 + rand() * 0.10,
-    };
-    raider.userData.combatTarget = { type: 'enemy', object: raider, ref: record };
-    combat.enemies.push(record);
-    group.add(raider);
+    createRaider(group, index, i, start + 118 + i * 76 + rand() * 20,
+      rand() < 0.5 ? -1 : 1, CFG.halfWidth + 9 + rand() * 6, rand);
   }
+}
+function spawnWaveEnemy(i) {
+  const side = i % 2 === 0 ? -1 : 1;
+  const ahead = 48 + (i % 3) * 17 + Math.random() * 14;
+  createRaider(scene, -1, i, state.s + ahead, side,
+    CFG.halfWidth + 8 + Math.random() * 7, Math.random, true);
 }
 
 function removeLoot(loot) {
   scene.remove(loot.mesh);
   const i = combat.loot.indexOf(loot);
   if (i >= 0) combat.loot.splice(i, 1);
-  if (loot.dummy?.loot === loot) loot.dummy.loot = null;
+  if (loot.owner?.loot === loot) loot.owner.loot = null;
 }
 function clearCombatLoot() {
   for (const loot of [...combat.loot]) removeLoot(loot);
@@ -2460,18 +2479,23 @@ function resetDummies() {
   }
 }
 
-function removeChunkEnemies(index) {
-  for (let i = combat.enemies.length - 1; i >= 0; i--) {
-    const e = combat.enemies[i];
-    if (e.chunk !== index) continue;
-    if (e.loot) removeLoot(e.loot);
-    combat.enemies.splice(i, 1);
+function removeEnemy(e, keepLoot = false) {
+  const i = combat.enemies.indexOf(e);
+  if (i >= 0) combat.enemies.splice(i, 1);
+  if (e.loot) {
+    if (keepLoot) { e.loot.owner = null; e.loot = null; }
+    else removeLoot(e.loot);
   }
+  e.mesh.parent?.remove(e.mesh);
+  if (e.wave && e.coverMesh?.parent) e.coverMesh.parent.remove(e.coverMesh);
+}
+function removeChunkEnemies(index) {
+  for (const e of [...combat.enemies]) if (e.chunk === index) removeEnemy(e);
 }
 function resetEnemies() {
   for (const e of combat.enemies) {
     if (e.loot) removeLoot(e.loot);
-    e.hp = RAIDER_HP;
+    e.hp = e.maxHp ?? RAIDER_HP;
     e.dead = false;
     e.fall = 0;
     e.mesh.rotation.set(0, Math.atan2(-e.toRoad.x, -e.toRoad.z), 0);
@@ -2486,25 +2510,53 @@ function resetEnemies() {
   }
 }
 
-function spawnLoot(d) {
-  if (!combat.enabled || d.loot) return;
-  const kind = LOOT_KINDS[d.index % LOOT_KINDS.length];
+const LOOT_AMOUNTS = {
+  AMMO: (t) => 25 + t * 15,
+  HEALTH: (t) => 18 + t * 12,
+  ARMOUR: (t) => 18 + t * 12,
+  XP: (t) => 30 + t * 25,
+};
+function lootTier(d) {
+  const step = d.wave ? combat.wave : survival.level;
+  return clamp(1 + Math.floor(Math.max(0, step - 1) / 2), 1, 3);
+}
+function chooseLootKind(d) {
+  const needs = [];
+  if (combat.health < 55) needs.push('HEALTH', 'HEALTH');
+  if (combat.armour < 30) needs.push('ARMOUR');
+  if (combat.reserve[combat.weapon] < WEAPONS[combat.weapon].mag * 2) needs.push('AMMO', 'AMMO');
+  if (d.wave && combat.wave % 3 === 0) needs.push('XP');
+  if (!needs.length) needs.push(...LOOT_KINDS, LOOT_KINDS[d.index % LOOT_KINDS.length]);
+  return needs[Math.floor(Math.random() * needs.length)];
+}
+function dropLoot(kind, tier, position, owner = null) {
+  if (!combat.enabled) return null;
   const slot = LOOT_KINDS.indexOf(kind);
   const mesh = new THREE.Mesh(dummyGeo.loot, dummyMat.loot[slot]);
-  mesh.position.copy(d.mesh.position);
+  mesh.position.copy(position);
   mesh.position.y += 0.45;
+  mesh.scale.setScalar(1 + (tier - 1) * 0.16);
   mesh.userData.combatFx = true;
   scene.add(mesh);
-  const loot = { mesh, kind, baseY: mesh.position.y, life: 30, clock: 0, chunk: d.chunk, dummy: d };
+  const loot = {
+    mesh, kind, tier, amount: LOOT_AMOUNTS[kind](tier),
+    baseY: mesh.position.y, life: 22 + tier * 8, clock: 0, pickupDelay: 1.2,
+    chunk: owner?.chunk ?? -1, owner,
+  };
   combat.loot.push(loot);
-  d.loot = loot;
+  if (owner) owner.loot = loot;
+  return loot;
+}
+function spawnLoot(d) {
+  if (!combat.enabled || d.loot) return null;
+  return dropLoot(chooseLootKind(d), lootTier(d), d.mesh.position, d);
 }
 function collectLoot(loot) {
-  if (loot.kind === 'AMMO') addAmmo(-1, 45);
-  else if (loot.kind === 'HEALTH') healPlayer(30);
-  else if (loot.kind === 'ARMOUR') addArmour(32);
-  else addXp(45);
-  toast(`LOOT · ${loot.kind}`);
+  if (loot.kind === 'AMMO') addAmmo(-1, loot.amount);
+  else if (loot.kind === 'HEALTH') healPlayer(loot.amount);
+  else if (loot.kind === 'ARMOUR') addArmour(loot.amount);
+  else addXp(loot.amount);
+  toast(`LOOT · ${loot.kind} +${Math.round(loot.amount)}`);
 }
 function updateCombatLoot(dt) {
   for (let i = combat.loot.length - 1; i >= 0; i--) {
@@ -2514,7 +2566,7 @@ function updateCombatLoot(dt) {
     loot.mesh.rotation.y += dt * 2.2;
     loot.mesh.rotation.x += dt * 0.7;
     loot.mesh.position.y = loot.baseY + Math.sin(loot.clock * 3.2) * 0.10;
-    const collected = car.position.distanceTo(loot.mesh.position) < 5.5;
+    const collected = loot.clock > loot.pickupDelay && car.position.distanceTo(loot.mesh.position) < 5.5;
     if (collected) collectLoot(loot);
     if (collected || loot.life <= 0) removeLoot(loot);
   }
@@ -2924,6 +2976,7 @@ function hitEnemy(e, dealt, zone, point) {
     e.fall = 0;
     e.burst = 0;
     combat.kills++;
+    if (e.wave) combat.waveKills++;
     spawnLoot(e);
     addXp(32);
     toast('RAIDER DOWN · SUPPLIES DROPPED');
@@ -3145,6 +3198,47 @@ function updateEnemies(dt) {
   }
 }
 
+/* ---------- escalating waves ---------- */
+function activeWaveEnemies() {
+  return combat.enemies.filter((e) => e.wave && !e.dead && e.mesh.parent);
+}
+function startWave() {
+  combat.wave++;
+  combat.waveActive = true;
+  combat.waveKills = 0;
+  combat.waveQuota = Math.min(6, 2 + Math.floor((combat.wave + survival.level - 1) / 2));
+  for (let i = 0; i < combat.waveQuota; i++) spawnWaveEnemy(i);
+  toast(`WAVE ${combat.wave} · ${combat.waveQuota} RAIDERS`);
+  syncCombatUI();
+}
+function finishWave() {
+  for (const e of [...combat.enemies]) if (e.wave && e.dead) removeEnemy(e, true);
+  combat.waveActive = false;
+  combat.waveTimer = 6 + Math.min(4, combat.wave * 0.4);
+  const bonus = 25 + combat.wave * 15;
+  addXp(bonus);
+  const h = headingAt(state.s) + state.yaw;
+  const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+  const pos = car.position.clone().addScaledVector(forward, 8.5);
+  dropLoot(combat.wave % 2 === 0 ? 'ARMOUR' : 'HEALTH',
+    clamp(1 + Math.floor(combat.wave / 2), 1, 3), pos);
+  toast(`WAVE ${combat.wave} CLEAR · +${bonus} XP`);
+  syncCombatUI();
+}
+function updateWaves(dt) {
+  if (!combat.enabled || !state.running) return;
+  for (const e of [...combat.enemies]) {
+    if (!e.wave || e.dead || !e.mesh.parent) continue;
+    if (e.mesh.position.distanceTo(car.position) > 220) removeEnemy(e, true);
+  }
+  if (!combat.waveActive) {
+    combat.waveTimer -= dt;
+    if (combat.waveTimer <= 0) startWave();
+    return;
+  }
+  if (activeWaveEnemies().length === 0) finishWave();
+}
+
 function updateCombat(dt) {
   if (!combat.enabled) return;
   combat.fireCooldown = Math.max(0, combat.fireCooldown - dt);
@@ -3164,8 +3258,11 @@ function updateCombat(dt) {
   }
 
   updateTargetMarker();
+  updateWaves(dt);
   updateDummies(dt);
   updateEnemies(dt);
+  const wave = $('wave-val');
+  if (wave) wave.textContent = combat.wave;
   const hostiles = $('hostiles-val');
   if (hostiles) hostiles.textContent = combat.enemies.filter((e) => !e.dead && e.mesh.parent).length;
   updateCombatLoot(dt);

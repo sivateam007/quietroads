@@ -1189,6 +1189,7 @@ function buildChunk(index) {
     buildCombatDummies(group, index, start, rand);
     buildCombatEnemies(group, index, start, rand);
   }
+  if (survival.active) buildPoiChunk(group, index);
 
   scene.add(group);
   return { group, owned, nightLights, index };
@@ -1204,6 +1205,7 @@ const SHARED_GEO = new Set([
 function disposeChunk(chunk) {
   removeChunkDummies(chunk.index);
   removeChunkEnemies(chunk.index);
+  clearPoiChunk(chunk.index);
   scene.remove(chunk.group);
   chunk.group.traverse((o) => {
     if (o.isMesh && o.geometry && !SHARED_GEO.has(o.geometry)) o.geometry.dispose();
@@ -2185,6 +2187,7 @@ const COMBAT_MISSIONS = [
 ];
 const combat = {
   enabled: COMBAT_ENABLED,
+  sandbox: COMBAT_ENABLED,
   health: 100, maxHealth: 100,
   armour: 0, maxArmour: 100,
   weapon: 0,
@@ -2199,6 +2202,33 @@ const combat = {
   levelBannerTimer: 0, mission: null, missionStep: 0, missionCooldown: 0,
 };
 if (combat.enabled) document.body.classList.add('combat-on');
+
+/* Survival mode turns the combat systems on at runtime, but keeps the wider
+   ?combat=1 sandbox (world size, waves, full combat mission panel) separate. */
+function setCombatEnabled(on) {
+  if (combat.enabled === on) return;
+  if (!on) {
+    for (const e of [...combat.enemies]) removeEnemy(e);
+    clearCombatLoot();
+    resetDummies();
+    resetEnemies();
+    clearCombatFx();
+    combat.dead = false;
+    combat.firing = false;
+    combat.aiming = false;
+    combat.autoFire = false;
+    combat.target = null;
+    combat.waveActive = false;
+    combat.wave = 0;
+  }
+  combat.enabled = on;
+  document.body.classList.toggle('combat-on', on);
+  if (on) {
+    resetCombat();
+    combat.waveTimer = combat.sandbox ? 7 : 22;
+  }
+  syncCombatUI();
+}
 
 const keys = Object.create(null);
 const pad = { steer: 0, throttle: 0, brake: 0, prev: {} };
@@ -2452,6 +2482,528 @@ function updateProfileClocks(dt) {
   if (profileSaveClock > 5) { flushProfile(); profileSaveClock = 0; }
   if (profileUiClock > 0.5) { syncProfileUI(); updateDailyUI(); profileUiClock = 0; }
 }
+
+/* ---------- open-world survival ----------
+   Needs, landmarks, camps and gear are saved in this browser per world seed.
+   Nothing here runs in normal driving mode; P switches the whole layer on. */
+const OPENWORLD_KEY = 'quietroads.openworld.v1';
+const POI_TYPES = {
+  cache: { color: '#d2a13f', label: 'SUPPLY CACHE' },
+  garage: { color: '#d05a3a', label: 'GARAGE' },
+  camp: { color: '#5f9c7d', label: 'ABANDONED CAMP' },
+  wreck: { color: '#8a918e', label: 'CRASH SITE' },
+  bunker: { color: '#a45b8c', label: 'BUNKER' },
+  tower: { color: '#4f7f9a', label: 'LOOKOUT' },
+};
+const POI_BAG = ['cache', 'cache', 'garage', 'camp', 'wreck', 'bunker', 'tower'];
+const RECIPES = {
+  fuelCan: { scrap: 3, label: 'FUEL CAN' },
+  repairKit: { scrap: 4, label: 'REPAIR KIT' },
+  bandage: { scrap: 2, label: 'BANDAGE' },
+};
+const GEAR_UPGRADES = {
+  tank: { scrap: 8, label: 'FUEL TANK' },
+  tyres: { scrap: 7, label: 'ALL-TERRAIN TYRES' },
+  armour: { scrap: 9, label: 'ARMOUR PLATING' },
+  weapon: { scrap: 11, label: 'WEAPON UPGRADE' },
+};
+const poiBaseMat = new THREE.MeshStandardMaterial({ color: 0x4a4f4d, roughness: 0.92 });
+const poiAccentMats = Object.fromEntries(Object.entries(POI_TYPES).map(([key, info]) => [
+  key, new THREE.MeshStandardMaterial({
+    color: new THREE.Color(info.color), roughness: 0.55, metalness: 0.18,
+    emissive: new THREE.Color(info.color), emissiveIntensity: 0.10,
+  }),
+]));
+const poiGlowMats = Object.fromEntries(Object.entries(POI_TYPES).map(([key, info]) => [
+  key, new THREE.MeshBasicMaterial({
+    color: new THREE.Color(info.color), transparent: true, opacity: 0.55,
+  }),
+]));
+const openworld = {
+  data: null, dirty: false, saveClock: 0, uiClock: 0, posClock: 0,
+  poiChunks: new Map(), campMesh: null, near: null, packOpen: false,
+};
+
+function worldKey() { return `${worldSeed}-W${worldIndex}-R${roadStyleIndex}`; }
+function freshWorld(key) {
+  return {
+    version: 1, key, clock: 6 * 60, day: 1, fuel: 100, condition: 100,
+    needs: { hunger: 100, thirst: 100, warmth: 100, health: 100 },
+    inventory: { food: 2, water: 2, scrap: 0, fuelCan: 0, repairKit: 0, bandage: 0 },
+    gear: { tank: 0, armour: 0, tyres: 0, weapon: 0 },
+    stats: { pois: 0, camps: 0, raids: 0, nights: 0 },
+    poi: {}, camp: null, pos: null,
+  };
+}
+function loadWorldForSeed() {
+  const key = worldKey();
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}'); } catch (_) { /* private mode */ }
+  const base = freshWorld(key);
+  const saved = all[key];
+  if (saved && saved.version === 1) {
+    Object.assign(base.needs, saved.needs || {});
+    Object.assign(base.inventory, saved.inventory || {});
+    Object.assign(base.gear, saved.gear || {});
+    Object.assign(base.stats, saved.stats || {});
+    Object.assign(base.poi, saved.poi || {});
+    base.clock = Number(saved.clock) || base.clock;
+    base.day = Number(saved.day) || 1;
+    if (typeof saved.fuel === 'number') base.fuel = clamp(saved.fuel, 0, 240);
+    if (typeof saved.condition === 'number') base.condition = clamp(saved.condition, 0, 100);
+    base.camp = saved.camp || null;
+    base.pos = saved.pos || null;
+    for (const k of Object.keys(base.needs)) base.needs[k] = clamp(base.needs[k], 0, 100);
+    for (const k of Object.keys(base.inventory)) base.inventory[k] = Math.max(0, Math.floor(base.inventory[k] || 0));
+    for (const k of Object.keys(base.gear)) base.gear[k] = clamp(Math.floor(base.gear[k] || 0), 0, 3);
+  }
+  openworld.data = base;
+  openworld.near = null;
+  if (survival.active) {
+    survival.maxFuel = maxFuel();
+    survival.fuel = clamp(base.fuel, 0, survival.maxFuel);
+    survival.condition = clamp(base.condition, 0, 100);
+    combat.health = clamp(base.needs.health, 1, combat.maxHealth);
+    syncOpenWorldUI();
+  }
+  syncCampMesh();
+  return base;
+}
+function markWorld() { openworld.dirty = true; }
+function flushWorld() {
+  if (!openworld.dirty || !openworld.data) return;
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}'); } catch (_) { /* private mode */ }
+  all[openworld.data.key] = openworld.data;
+  try { localStorage.setItem(OPENWORLD_KEY, JSON.stringify(all)); } catch (_) { /* private mode */ }
+  openworld.dirty = false;
+}
+function maxFuel() { return 100 + (survival.level - 1) * 8 + (openworld.data?.gear.tank || 0) * 25; }
+function clockText(minutes) {
+  const m = Math.floor(minutes) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+function isNight() {
+  const m = (openworld.data?.clock || 0) % 1440;
+  return m >= 1200 || m < 360;
+}
+function nearCamp() {
+  const camp = openworld.data?.camp;
+  if (!camp) return false;
+  const p = sidePoint(camp.s, camp.side, camp.d);
+  return Math.hypot(car.position.x - p.x, car.position.z - p.z) < 24;
+}
+function syncCampMesh() {
+  if (openworld.campMesh) {
+    scene.remove(openworld.campMesh);
+    openworld.campMesh.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    openworld.campMesh = null;
+  }
+  const camp = openworld.data?.camp;
+  if (!camp) return;
+  const p = sidePoint(camp.s, camp.side, camp.d);
+  const group = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 0.3, 12), poiBaseMat);
+  base.position.y = 0.15;
+  const tent = new THREE.Mesh(new THREE.ConeGeometry(3.4, 4.6, 4), poiAccentMats.camp);
+  tent.position.y = 2.4;
+  tent.rotation.y = Math.PI / 4;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 6), poiBaseMat);
+  pole.position.set(4.2, 3, 0);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), poiGlowMats.camp);
+  flag.position.set(5.4, 5.2, 0);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.16, 5, 28), poiGlowMats.camp);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.25;
+  group.add(base, tent, pole, flag, ring);
+  group.position.set(p.x, groundY(p.x, p.z, p.y, camp.d), p.z);
+  scene.add(group);
+  openworld.campMesh = group;
+}
+function updateWorldClocks(dt) {
+  openworld.saveClock += dt;
+  openworld.uiClock += dt;
+  if (openworld.saveClock > 5) { flushWorld(); openworld.saveClock = 0; }
+  if (openworld.uiClock > 0.25) { syncOpenWorldUI(); openworld.uiClock = 0; }
+}
+function updateOpenWorld(dt) {
+  if (!survival.active || !openworld.data) return;
+  const d = openworld.data;
+  const night = isNight();
+  const safe = nearCamp();
+  const speedAbs = Math.abs(state.speed);
+  const clockBefore = d.clock;
+  const clockNext = d.clock + dt * 6;
+  d.clock = clockNext % 1440;
+  if (clockNext >= 1440) {
+    d.day++;
+    markWorld();
+    toast(`DAY ${d.day} · DAWN`);
+  } else if (Math.floor(clockBefore / 60) !== Math.floor(d.clock / 60)) {
+    if (isNight()) { d.stats.nights++; toast('NIGHTFALL · GET WARM'); }
+    else toast('DAWN · THE ROAD OPENS UP');
+  }
+  d.needs.hunger = clamp(d.needs.hunger - dt * 0.16, 0, 100);
+  d.needs.thirst = clamp(d.needs.thirst - dt * 0.24, 0, 100);
+  d.needs.warmth = clamp(
+    d.needs.warmth + dt * (night ? (safe ? 0.75 : -0.32) : 0.22), 0, 100
+  );
+  let health = combat.health;
+  if (d.needs.hunger <= 0 || d.needs.thirst <= 0) health -= dt * 1.3;
+  if (d.needs.warmth <= 0) health -= dt * 0.9;
+  if (safe && d.needs.hunger > 20 && d.needs.thirst > 20) health += dt * 1.4;
+  health = clamp(health, 0, 100);
+  d.needs.health = health;
+  combat.health = health;
+  if (health <= 0 && !combat.dead) onCombatDeath();
+
+  for (const chunk of openworld.poiChunks.values()) {
+    for (const poi of chunk) {
+      if (!poi.looted) continue;
+      if (state.s < poi.respawnS) continue;
+      delete d.poi[poi.id];
+      poi.looted = false;
+      poi.respawnS = 0;
+      refreshPoi(poi);
+      markWorld();
+    }
+  }
+
+  let best = null, bestDist = Infinity;
+  for (const chunk of openworld.poiChunks.values()) {
+    for (const poi of chunk) {
+      if (poi.looted) continue;
+      const dist = Math.hypot(car.position.x - poi.mesh.position.x, car.position.z - poi.mesh.position.z);
+      if (dist < 18 && dist < bestDist) { best = poi; bestDist = dist; }
+    }
+  }
+  openworld.near = best ? { kind: 'poi', poi: best } : safe ? { kind: 'camp' } : null;
+
+  openworld.posClock += dt;
+  if (openworld.posClock > 2) {
+    openworld.posClock = 0;
+    d.pos = { s: state.s, t: state.t };
+    d.fuel = survival.fuel;
+    d.condition = survival.condition;
+    markWorld();
+  }
+}
+function refreshPoi(poi) {
+  poi.halo.visible = !poi.looted;
+  poi.mesh.scale.setScalar(poi.looted ? 0.86 : 1);
+}
+function clearPoiChunk(index) {
+  const chunk = openworld.poiChunks.get(index);
+  if (!chunk) return;
+  for (const poi of chunk) {
+    if (openworld.near?.poi === poi) openworld.near = null;
+  }
+  openworld.poiChunks.delete(index);
+}
+function buildPoiChunk(group, index) {
+  if (openworld.poiChunks.has(index)) return;
+  const rand = mulberry((index * 15485863 + 48271 + hashSeed(worldSeed)) >>> 0);
+  const start = index * CFG.chunkLength;
+  const items = [];
+  let count = rand() > 0.52 ? 1 : 0;
+  if (rand() > 0.88) count = 2;
+  for (let i = 0; i < count; i++) {
+    const type = POI_BAG[Math.floor(rand() * POI_BAG.length)];
+    const s = start + 35 + rand() * 175;
+    const side = rand() < 0.5 ? -1 : 1;
+    const d = 26 + rand() * rand() * (CFG.roamHalfWidth - 48);
+    const id = `${index}-${type}-${i}`;
+    const p = sidePoint(s, side, d);
+    const y = groundY(p.x, p.z, p.y, d);
+    const node = new THREE.Group();
+    const platform = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 0.35, 10), poiBaseMat);
+    platform.position.y = 0.18;
+    node.add(platform);
+    if (type === 'cache' || type === 'wreck') {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 2.6), poiAccentMats[type]);
+      crate.position.y = 1.3;
+      node.add(crate);
+      if (type === 'wreck') {
+        const shell = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.5, 2.8), poiBaseMat);
+        shell.position.set(2.6, 0.9, 1.4);
+        shell.rotation.y = 0.4;
+        node.add(shell);
+      }
+    } else if (type === 'garage') {
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(7, 0.4, 5), poiAccentMats.garage);
+      canopy.position.y = 3.2;
+      const pump = new THREE.Mesh(new THREE.BoxGeometry(1, 2.2, 1), poiAccentMats.garage);
+      pump.position.set(-2, 1.4, 0);
+      node.add(canopy, pump);
+      for (const x of [-3, 3]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.2, 0.35), poiBaseMat);
+        post.position.set(x, 1.7, 0);
+        node.add(post);
+      }
+    } else if (type === 'camp') {
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 3.8, 4), poiAccentMats.camp);
+      tent.position.y = 2;
+      tent.rotation.y = Math.PI / 4;
+      node.add(tent);
+    } else if (type === 'bunker') {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 5), poiAccentMats.bunker);
+      block.position.y = 1.5;
+      const hatch = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.4, 10), poiBaseMat);
+      hatch.position.y = 3.2;
+      node.add(block, hatch);
+    } else {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 8, 6), poiBaseMat);
+      mast.position.y = 4;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.4, 4), poiAccentMats.tower);
+      deck.position.y = 7;
+      node.add(mast, deck);
+    }
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.15, 5, 24), poiGlowMats[type]);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = 0.3;
+    node.add(halo);
+    node.position.set(p.x, y, p.z);
+    group.add(node);
+    const saved = openworld.data?.poi[id];
+    const poi = {
+      id, type, s, side, d, mesh: node, chunk: index, halo,
+      looted: !!saved && state.s < saved.respawnS,
+      respawnS: saved?.respawnS || 0,
+    };
+    refreshPoi(poi);
+    items.push(poi);
+  }
+  openworld.poiChunks.set(index, items);
+}
+function scavengeNearby() {
+  if (!state.running || !survival.active) return;
+  const near = openworld.near;
+  if (!near) { toast('SLOW DOWN NEAR A LANDMARK'); return; }
+  if (near.kind === 'camp') { restAtCamp(); return; }
+  const poi = near.poi;
+  if (poi.looted) { toast('NOTHING LEFT HERE'); return; }
+  if (Math.abs(state.speed) > 8) { toast('STOP TO SCAVENGE'); return; }
+  const d = openworld.data;
+  const rand = mulberry((hashSeed(poi.id) + Math.floor(state.s) + 7919) >>> 0);
+  const inv = d.inventory;
+  let xp = 22;
+  let extra = '';
+  if (poi.type === 'cache') {
+    inv.food += 1 + Math.floor(rand() * 2);
+    inv.water += 1;
+    inv.scrap += 1 + Math.floor(rand() * 3);
+    xp = 26;
+  } else if (poi.type === 'garage') {
+    inv.fuelCan++;
+    inv.repairKit++;
+    inv.scrap += 1 + Math.floor(rand() * 2);
+    survival.fuel = Math.min(survival.maxFuel, survival.fuel + 20);
+    xp = 32;
+  } else if (poi.type === 'camp') {
+    inv.food += 2;
+    inv.water += 2;
+    inv.bandage++;
+    inv.scrap++;
+    xp = 28;
+  } else if (poi.type === 'wreck') {
+    inv.scrap += 3 + Math.floor(rand() * 3);
+    if (rand() > 0.55) inv.repairKit++;
+    xp = 24;
+  } else if (poi.type === 'bunker') {
+    inv.scrap += 4 + Math.floor(rand() * 3);
+    addAmmo(-1, 30);
+    const upgrades = Object.keys(GEAR_UPGRADES);
+    const upgrade = upgrades[Math.floor(rand() * upgrades.length)];
+    if (d.gear[upgrade] < 3) {
+      d.gear[upgrade]++;
+      if (upgrade === 'tank') {
+        survival.maxFuel = maxFuel();
+        survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
+      }
+      extra = ` · ${GEAR_UPGRADES[upgrade].label}+`;
+    }
+    d.stats.raids++;
+    combat.waveTimer = Math.min(combat.waveTimer, 3);
+    toast('AMBUSH · RAIDERS INBOUND');
+    xp = 80;
+  } else {
+    inv.scrap += 2;
+    addXp(18);
+    xp = 48;
+  }
+  d.poi[poi.id] = { respawnS: state.s + 2600 + Math.floor(rand() * 1600) };
+  d.stats.pois++;
+  poi.looted = true;
+  poi.respawnS = d.poi[poi.id].respawnS;
+  refreshPoi(poi);
+  markWorld();
+  addXp(xp);
+  syncOpenWorldUI();
+  syncSurvivalUI();
+  toast(`${POI_TYPES[poi.type].label} SCAVENGE · +${xp} XP${extra}`);
+}
+function restAtCamp() {
+  const d = openworld.data;
+  d.clock = (d.clock + 120) % 1440;
+  d.needs.hunger = clamp(d.needs.hunger - 10, 0, 100);
+  d.needs.thirst = clamp(d.needs.thirst - 12, 0, 100);
+  d.needs.warmth = 100;
+  combat.health = clamp(combat.health + 35, 0, combat.maxHealth);
+  d.needs.health = combat.health;
+  markWorld();
+  syncOpenWorldUI();
+  toast('RESTED AT CAMP · +2 HOURS');
+}
+function placeCamp() {
+  const d = openworld.data;
+  if (!survival.active || !d) return;
+  if (Math.abs(state.speed) > 6) { toast('STOP TO BUILD CAMP'); return; }
+  if (d.inventory.scrap < 5) { toast('CAMP NEEDS 5 SCRAP'); return; }
+  d.inventory.scrap -= 5;
+  d.camp = { s: state.s, side: Math.sign(state.t) || 1, d: Math.abs(state.t) };
+  d.stats.camps++;
+  syncCampMesh();
+  markWorld();
+  syncOpenWorldUI();
+  toast('CAMP BUILT · SAFE ZONE');
+}
+function consumeItem(item) {
+  const d = openworld.data;
+  if (!survival.active || !d) return;
+  if (!d.inventory[item] || d.inventory[item] <= 0) { toast('NONE LEFT'); return; }
+  d.inventory[item]--;
+  if (item === 'food') {
+    d.needs.hunger = clamp(d.needs.hunger + 34, 0, 100);
+    toast('RATIONS EATEN');
+  } else if (item === 'water') {
+    d.needs.thirst = clamp(d.needs.thirst + 42, 0, 100);
+    toast('WATER DRUNK');
+  } else if (item === 'bandage') {
+    combat.health = clamp(combat.health + 30, 0, combat.maxHealth);
+    d.needs.health = combat.health;
+    toast('WOUNDS BANDAGED');
+  } else if (item === 'fuelCan') {
+    survival.maxFuel = maxFuel();
+    survival.fuel = clamp(survival.fuel + 45, 0, survival.maxFuel);
+    d.fuel = survival.fuel;
+    toast('FUEL CAN USED');
+  } else if (item === 'repairKit') {
+    survival.condition = clamp(survival.condition + 40, 0, 100);
+    d.condition = survival.condition;
+    toast('REPAIR KIT USED');
+  }
+  markWorld();
+  syncOpenWorldUI();
+  syncSurvivalUI();
+}
+function craftItem(item) {
+  const d = openworld.data;
+  const recipe = RECIPES[item];
+  if (!survival.active || !d || !recipe) return;
+  if (d.inventory.scrap < recipe.scrap) {
+    toast(`NEED ${recipe.scrap} SCRAP`);
+    return;
+  }
+  d.inventory.scrap -= recipe.scrap;
+  d.inventory[item]++;
+  markWorld();
+  syncOpenWorldUI();
+  toast(`CRAFTED ${recipe.label}`);
+}
+function upgradeGear(part) {
+  const d = openworld.data;
+  const spec = GEAR_UPGRADES[part];
+  if (!survival.active || !d || !spec) return;
+  if (d.gear[part] >= 3) { toast(`${spec.label} MAXED`); return; }
+  if (d.inventory.scrap < spec.scrap) {
+    toast(`NEED ${spec.scrap} SCRAP`);
+    return;
+  }
+  d.inventory.scrap -= spec.scrap;
+  d.gear[part]++;
+  if (part === 'tank') {
+    survival.maxFuel = maxFuel();
+    survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
+  }
+  markWorld();
+  syncOpenWorldUI();
+  syncSurvivalUI();
+  toast(`${spec.label} ${d.gear[part]}/3`);
+}
+function applySavedPosition() {
+  const pos = openworld.data?.pos;
+  if (!pos) return;
+  state.s = Math.max(0, pos.s || 0);
+  state.t = clamp(pos.t || 0, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  state.speed = 0;
+  state.yaw = 0;
+  ensureChunks(state.s);
+  updateCar(0);
+  setCamInstant();
+}
+function resetWorldState() {
+  try {
+    const all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}');
+    delete all[worldKey()];
+    localStorage.setItem(OPENWORLD_KEY, JSON.stringify(all));
+  } catch (_) { /* private mode */ }
+  openworld.data = freshWorld(worldKey());
+  openworld.near = null;
+  openworld.packOpen = false;
+  survival.maxFuel = maxFuel();
+  survival.fuel = survival.maxFuel;
+  survival.condition = 100;
+  combat.health = combat.maxHealth;
+  openworld.dirty = true;
+  syncCampMesh();
+  syncOpenWorldUI();
+  syncSurvivalUI();
+  toast('SURVIVAL WORLD RESET');
+}
+function syncOpenWorldUI() {
+  const d = openworld.data;
+  document.body.classList.toggle('survival-on', survival.active);
+  $('surv-pack').classList.toggle('ui-hidden', !survival.active || !openworld.packOpen);
+  if (!d) return;
+  const need = (name, valEl, barEl) => {
+    const v = Math.round(d.needs[name]);
+    $(valEl).textContent = `${v}%`;
+    $(barEl).style.width = `${v}%`;
+  };
+  need('hunger', 'hunger-val', 'hunger-bar');
+  need('thirst', 'thirst-val', 'thirst-bar');
+  need('warmth', 'warmth-val', 'warmth-bar');
+  $('surv-clock').textContent = `DAY ${d.day} · ${clockText(d.clock)}${isNight() ? ' NIGHT' : ''}`;
+  const inv = d.inventory;
+  $('ow-food').textContent = inv.food;
+  $('ow-water').textContent = inv.water;
+  $('ow-scrap').textContent = inv.scrap;
+  $('ow-fuel-can').textContent = inv.fuelCan;
+  $('ow-repair-kit').textContent = inv.repairKit;
+  $('ow-bandage').textContent = inv.bandage;
+  $('ow-gear').textContent = `TANK ${d.gear.tank} · TYRES ${d.gear.tyres} · ARMOUR ${d.gear.armour} · WEAPON ${d.gear.weapon}`;
+  $('ow-stats').textContent = `SITES ${d.stats.pois} · CAMPS ${d.stats.camps} · RAIDS ${d.stats.raids} · NIGHTS ${d.stats.nights}`;
+  $('ow-clock').textContent = `${clockText(d.clock)} · DAY ${d.day}`;
+  $('ow-clock-val').textContent = clockText(d.clock);
+  let objective = 'SCAVENGE LANDMARKS FOR SUPPLIES';
+  if (d.needs.thirst < 35) objective = 'FIND WATER · 5 DRINK';
+  else if (d.needs.hunger < 35) objective = 'FIND FOOD · 4 EAT';
+  else if (isNight() && d.needs.warmth < 45 && !d.camp) objective = 'BUILD A CAMP · 7';
+  else if (!d.camp && inv.scrap >= 5) objective = 'BUILD A CAMP · 7';
+  $('surv-objective').textContent = objective;
+  const prompt = $('surv-prompt');
+  if (openworld.near?.kind === 'camp') prompt.textContent = 'ENTER · REST AT CAMP';
+  else if (openworld.near?.kind === 'poi' && Math.abs(state.speed) <= 8) {
+    prompt.textContent = `ENTER · SCAVENGE ${POI_TYPES[openworld.near.poi.type].label}`;
+  } else prompt.textContent = '';
+  prompt.classList.toggle('show', !!prompt.textContent);
+}
+function togglePack() {
+  if (!survival.active) return;
+  openworld.packOpen = !openworld.packOpen;
+  syncOpenWorldUI();
+}
+
 function xpNeeded(level) { return 120 + level * 80; }
 
 function combatLevelUp(level) {
@@ -2478,7 +3030,7 @@ function applySurvivalXp(amount) {
   while (survival.xp >= xpNeeded(survival.level)) {
     survival.xp -= xpNeeded(survival.level);
     survival.level++;
-    survival.maxFuel = 100 + (survival.level - 1) * 8;
+    survival.maxFuel = maxFuel();
     survival.fuel = survival.maxFuel;
     survival.condition = Math.min(100, survival.condition + 28);
     profile.bestLevel = Math.max(profile.bestLevel, survival.level);
@@ -2660,7 +3212,7 @@ function showDamageDirection(dir) {
 
 function damagePlayer(amount, dir = 'front') {
   if (!combat.enabled || combat.dead || combat.respawnGrace > 0 || amount <= 0) return;
-  let incoming = amount;
+  let incoming = amount * Math.max(0.55, 1 - 0.12 * (openworld.data?.gear.armour || 0));
   if (combat.armour > 0) {
     const absorbed = Math.min(combat.armour, incoming * 0.65);
     combat.armour -= absorbed;
@@ -2710,7 +3262,7 @@ function resetCombat() {
   combat.kills = 0;
   combat.damageTimer = 0;
   combat.wave = 0;
-  combat.waveTimer = 7;
+  combat.waveTimer = combat.sandbox ? 7 : 22;
   combat.waveActive = false;
   combat.waveQuota = 0;
   combat.waveKills = 0;
@@ -3534,7 +4086,7 @@ function fireWeapon(target = null) {
   spawnShell(muzzle, dir, w.name === 'RIFLE');
   if (hit) {
     spawnSparks(hit.point, w.name === 'RIFLE' ? 10 : 6);
-    applyCombatHit(hit, w.damage, hit.point);
+    applyCombatHit(hit, w.damage * (1 + 0.22 * (openworld.data?.gear.weapon || 0)), hit.point);
   }
   playGunshot(w.name);
   state.shake = Math.min(1, state.shake + (w.name === 'RIFLE' ? 0.12 : w.name === 'SMG' ? 0.055 : 0.075));
@@ -4070,8 +4622,9 @@ function updateSurvival(dt) {
   survival.fuel = clamp(survival.fuel - burn, 0, survival.maxFuel);
   if (state.offroad && speedAbs > 2) {
     const toughness = spec.style === 'suv' ? 0.55 : spec.kind === 'bike' ? 1.25 : 1;
+    const grip = Math.max(0.55, 1 - 0.15 * (openworld.data?.gear.tyres || 0));
     survival.condition = clamp(
-      survival.condition - dt * (0.35 + speedAbs * 0.022) * toughness, 0, 100
+      survival.condition - dt * (0.35 + speedAbs * 0.022) * toughness * grip, 0, 100
     );
   }
   if (Math.abs(state.yaw) > 0.62 && speedAbs > 18) {
@@ -4086,6 +4639,7 @@ function updateSurvival(dt) {
   ensurePickups(state.s);
   updatePickups(dt);
   updateMission(dt);
+  updateOpenWorld(dt);
   syncSurvivalUI();
 }
 
@@ -4148,6 +4702,29 @@ function drawMap() {
       ctx.arc(x, y, 4, 0, Math.PI * 2);
       ctx.fillStyle = `#${PICKUP_INFO[item.type].color.toString(16).padStart(6, '0')}`;
       ctx.fill();
+    }
+  }
+  if (survival.active) {
+    for (const chunk of openworld.poiChunks.values()) {
+      for (const poi of chunk) {
+        if (poi.looted) continue;
+        const [x, y] = project(poi.mesh.position);
+        if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
+        ctx.fillStyle = POI_TYPES[poi.type].color;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    if (openworld.data?.camp) {
+      const c = openworld.data.camp;
+      const [x, y] = project(sidePoint(c.s, c.side, c.d));
+      ctx.fillStyle = '#5f9c7d';
+      ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.strokeStyle = 'rgba(243,241,234,.85)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 5, y - 5, 10, 10);
     }
   }
   for (const v of traffic.vehicles) {
@@ -4232,7 +4809,7 @@ function syncSurvivalUI() {
   $('map-config-val').textContent = survival.mapVisible ? 'ON' : 'OFF';
   $('surv-level').textContent = `LV ${survival.level}`;
   const fuel = Math.round(survival.fuel), cond = Math.round(survival.condition);
-  $('fuel-val').textContent = `${fuel}%`;
+  $('fuel-val').textContent = `${fuel}/${Math.round(survival.maxFuel)}`;
   $('condition-val').textContent = `${cond}%`;
   $('fuel-bar').style.width = `${clamp(fuel / survival.maxFuel * 100, 0, 100)}%`;
   $('condition-bar').style.width = `${cond}%`;
@@ -4247,17 +4824,24 @@ function syncSurvivalUI() {
     $('mission-config-val').textContent = m.kind;
     $('race-config-val').textContent = m.kind === 'RACE' ? 'ACTIVE' : 'READY';
   }
+  syncOpenWorldUI();
 }
 function setSurvival(on) {
   if (survival.active === on) return;
   survival.active = on;
+  setCombatEnabled(on || combat.sandbox);
   if (on) {
+    const d = loadWorldForSeed();
+    survival.maxFuel = maxFuel();
+    survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
+    combat.health = clamp(d.needs.health, 1, combat.maxHealth);
     if (!survival.mission) newMission();
-    survival.fuel = Math.min(survival.fuel, survival.maxFuel);
     beacon.visible = true;
     ensurePickups(state.s);
     placeBeacon(survival.mission.targetS);
-    toast('SURVIVAL MODE · FIND SUPPLIES');
+    rebuildWorld();
+    applySavedPosition();
+    toast('OPEN-WORLD SURVIVAL · SCAVENGE AND SURVIVE');
   } else {
     beacon.visible = false;
     clearPickups();
@@ -4265,6 +4849,8 @@ function setSurvival(on) {
     if (survival.mission?.kind === 'RACE' || survival.mission?.kind === 'CHASE') {
       survival.mission = null;
     }
+    rebuildWorld();
+    toast('CRUISE MODE');
   }
   syncUI();
   syncHash();
@@ -4277,8 +4863,8 @@ function toggleMap() {
 function resetSurvival() {
   survival.level = 1;
   survival.xp = 0;
-  survival.maxFuel = 100;
-  survival.fuel = 100;
+  survival.maxFuel = maxFuel();
+  survival.fuel = survival.maxFuel;
   survival.condition = 100;
   survival.missionStep = 0;
   survival.stranded = false;
@@ -4446,7 +5032,8 @@ function resetTraffic() {
 }
 function trafficHit(v, closing) {
   if (v.cooldown > 0 || closing < 4) return;
-  const damage = clamp(4 + closing * 0.65, 5, 30);
+  const plating = Math.max(0.55, 1 - 0.12 * (openworld.data?.gear.armour || 0));
+  const damage = clamp(4 + closing * 0.65, 5, 30) * plating;
   if (survival.active) survival.condition = clamp(survival.condition - damage, 0, 100);
   state.speed *= 0.36;
   state.t = clamp(state.t + (state.t >= v.t ? 1 : -1) * 1.1,
@@ -4821,10 +5408,13 @@ function applyCode(code) {
   applyStyle();
   resetTraffic();
   setVehicle(state.vehicle);
-  setSurvival(p.mode);
+  if (survival.active !== p.mode) setSurvival(p.mode);
+  else rebuildWorld();
   return true;
 }
 function rebuildWorld() {
+  const loaded = survival.active && (!openworld.data || openworld.data.key !== worldKey());
+  if (loaded) loadWorldForSeed();
   updateLayers();
   clearChunks();
   ensureChunks(state.s);
@@ -4837,6 +5427,7 @@ function rebuildWorld() {
     clearPickups();
     ensurePickups(state.s);
     placeBeacon(survival.mission?.targetS ?? state.s);
+    if (loaded) applySavedPosition();
   }
 }
 function setWorld(index) {
@@ -4994,6 +5585,29 @@ document.querySelectorAll('#settings [data-set]').forEach((btn) => {
     }
   });
 });
+document.querySelectorAll('[data-ow]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const action = btn.dataset.ow;
+    if (action === 'eat') consumeItem('food');
+    else if (action === 'drink') consumeItem('water');
+    else if (action === 'bandage') consumeItem('bandage');
+    else if (action === 'use-fuel') consumeItem('fuelCan');
+    else if (action === 'use-repair') consumeItem('repairKit');
+    else if (action === 'camp') placeCamp();
+    else if (action === 'scavenge') scavengeNearby();
+    else if (action === 'pack') togglePack();
+    else if (action === 'craft-fuel') craftItem('fuelCan');
+    else if (action === 'craft-repair') craftItem('repairKit');
+    else if (action === 'craft-bandage') craftItem('bandage');
+    else if (GEAR_UPGRADES[action]) upgradeGear(action);
+    else if (action === 'reset-world' && confirm('Reset survival progress for this world?')) {
+      resetWorldState();
+      rebuildWorld();
+      syncUI();
+    }
+  });
+});
+
 for (const id of ['mission-new', 'mission-new-2']) {
   $(id).addEventListener('click', () => {
     newMission();
@@ -5039,6 +5653,7 @@ window.addEventListener('keydown', (e) => {
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'backspace', 'f4'].includes(k)) e.preventDefault();
   keys[k] = true;
   if (e.repeat) return;
+  if (k === 'tab') { e.preventDefault(); togglePack(); return; }
   if (combat.enabled && combat.dead) {
     if (k === 'enter' || k === 'r') respawnPlayer();
     else if (k === 'backspace') restart();
@@ -5075,6 +5690,16 @@ window.addEventListener('keydown', (e) => {
   if (k === 'l') setTrafficEnabled(!traffic.enabled);
   if (k === 'j') newMission();
   if (k === 'k') startRaceMission();
+  if (survival.active) {
+    if (k === '4') consumeItem('food');
+    if (k === '5') consumeItem('water');
+    if (k === '6') consumeItem('bandage');
+    if (k === '7') placeCamp();
+    if (k === '8') craftItem('fuelCan');
+    if (k === '9') craftItem('repairKit');
+    if (k === '0') craftItem('bandage');
+    if (k === 'enter') scavengeNearby();
+  }
   if (k === 'r' && combat.enabled) startReload();
   else if (k === 'r') restart();
   if (k === 'backspace') restart();
@@ -5126,13 +5751,13 @@ function pollGamepad() {
     pad.prev[name] = down(i);
   };
   edge('a', 0, () => { if (!state.running) setRunning(true); });
-  edge('y', 3, () => cycleView(1));
+  edge('y', 3, () => { if (survival.active) scavengeNearby(); else cycleView(1); });
   edge('x', 2, () => cycleStyle(1));
-  edge('b', 1, () => cycleAuto(1));
+  edge('b', 1, () => { if (survival.active) togglePack(); else cycleAuto(1); });
   edge('rb', 5, () => cycleVehicle(1));
   edge('lb', 4, () => cycleWorld(1));
-  edge('dpup', 12, () => setTrafficEnabled(!traffic.enabled));
-  edge('dpdown', 13, () => cycleTrafficDensity(1));
+  edge('dpup', 12, () => { if (survival.active) consumeItem('food'); else setTrafficEnabled(!traffic.enabled); });
+  edge('dpdown', 13, () => { if (survival.active) consumeItem('water'); else cycleTrafficDensity(1); });
   edge('dpleft', 14, () => cycleRoad(-1));
   edge('dpright', 15, () => cycleRoad(1));
   edge('back', 8, () => setSurvival(!survival.active));
@@ -5152,13 +5777,16 @@ function restart() {
   resetTraffic();
   resetCombat();
   if (survival.active) {
-    survival.fuel = survival.maxFuel;
-    survival.condition = 100;
+    const d = openworld.data;
+    survival.maxFuel = maxFuel();
+    survival.fuel = clamp(d?.fuel ?? survival.maxFuel, 0, survival.maxFuel);
+    survival.condition = clamp(d?.condition ?? 100, 0, 100);
     survival.stranded = false;
     clearPickups();
     ensurePickups(0);
     newMission();
     placeBeacon(survival.mission.targetS);
+    applySavedPosition();
   }
   updateCar(0);
   setCamInstant();
@@ -5337,9 +5965,10 @@ syncHash();
 ensureDaily();
 syncProfileUI();
 updateDailyUI();
-window.addEventListener('pagehide', () => flushProfile());
+syncOpenWorldUI();
+window.addEventListener('pagehide', () => { flushProfile(); flushWorld(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') flushProfile();
+  if (document.visibilityState === 'hidden') { flushProfile(); flushWorld(); }
 });
 let last = performance.now();
 function frame(now) {
@@ -5354,6 +5983,7 @@ function frame(now) {
     if (toastTimer <= 0) toastEl.classList.remove('show');
   }
   updateProfileClocks(dt);
+  updateWorldClocks(dt);
   if (state.running) {
     if (combat.enabled && combat.dead) {
       updateCombatDeath(dt);

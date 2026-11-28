@@ -99,7 +99,7 @@ speed, surface, throttle, interior view and collisions. Silence makes any game f
 | Audio | 25 context-aware sounds | Procedural engine/wind/roll audio pitched per vehicle | partial |
 | Shadows | real shadow maps, tuned per quality | 2048 PCF soft shadow map + contact shadows | partial |
 | World variety | 3 worlds, 5 road styles, seasons, shareable seed | Four locations (hills / mountains / woodland / desert), four road styles, seven skies/seasons (sunny / autumn / winter / desert / moon / sunset / mist), one-tap ENV tour, seeded URL codes, 420 m open terrain | partial |
-| Survival/progression | not in the original | Fuel, condition, pickups, XP levels, repeating missions, traffic, races and a live road map | added |
+| Survival/progression | not in the original | Fuel, condition, pickups, XP levels, repeating missions, traffic, races, a live road map, and a persistent open-world loop with needs, landmarks, loot, crafting, camps, gear and raider ambushes | added |
 | Settings | render scale, view distance, detail, FPS cap, key remap | Config dialog with world/style/vehicle/survival tabs, traffic, racing, keyboard, gamepad, touch, Moto G34 landscape layout and forced mobile preview | partial |
 | Rendering | ACES tone mapping, sRGB, WebGL2 | ACES + sRGB + WebGL2 + CC0 HDRI PMREM reflections (procedural fallback) + SMAA/bloom | done |
 
@@ -168,10 +168,13 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 37. Step 10: added a local-only profile in `localStorage` with distance, drive time, top speed, lifetime XP, best level, mission/race/kill/wave/death totals, day streaks and eight achievements. A UTC-daily goal rotates across driving, off-road, mission, race, target and wave challenges; its HUD panel tracks progress and pays a one-time XP bonus that also feeds survival/combat levelling when those modes are active. A PROFILE settings tab lists the stored stats and unlocked achievements. Saves are debounced and flushed on page hide; no account or server is involved.
 38. Step 11: final deployment review. Confirmed the static-only layout (48 files, ~8.6 MB), all local texture/HDRI references, the Render static blueprint with `echo skip`, all six settings tabs, seeded share-code restoration, and clean normal/mobile/combat smoke runs with no failed requests or console errors. Added an inline SVG favicon, a meta description, an accessible zoom-enabled viewport and a darker hover colour for the BEGIN button; Lighthouse now scores 1.00 for accessibility, best practices and SEO.
 
-**Phase 12 — remaining polish**
-39. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-40. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-41. Remaining settings: view distance, detail level, FPS cap and key remapping.
+**Phase 9 — open-world survival (done)**
+39. Step 12: replaced the thin survival layer with a full open-world loop. Survival mode now enables the combat systems at runtime while `?combat=1` keeps its wider sandbox. Added a separate `quietroads.openworld.v1` store keyed by world seed/location/road so hunger, thirst, warmth, health, fuel, condition, inventory, gear, looted sites, camp and position persist without changing the profile shape. Added six seeded landmark types with chunk lifecycle handling, map diamonds, nearby prompts, loot and respawn; needs drain and a day/night clock; eating, drinking, healing, fuel cans, repair kits, crafting and persistent camps with rest; bunker ambushes; and upgradeable tank, tyres, armour and weapon gear that feeds into max fuel, off-road wear, incoming damage and weapon damage. Added a survival pack panel, objective log, map legend, keyboard/Tab/gamepad/touch actions and a reset-world row. Normal driving remains unchanged, and browser checks covered save/reload, scavenging, camps, waves, mobile touch, seed changes and the combat sandbox with no console errors.
+
+**Phase 10 — remaining polish**
+40. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+41. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+42. Remaining settings: view distance, detail level, FPS cap and key remapping.
 
 ## 5. Important constraint
 

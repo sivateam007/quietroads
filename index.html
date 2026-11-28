@@ -221,8 +221,66 @@
     }
     #fuel-bar { background: #d98b42; }
     #condition-bar { background: #5f9c7d; }
+    #hunger-bar { background: #b9864d; }
+    #thirst-bar { background: #4f8fa8; }
+    #warmth-bar { background: #b45f6b; }
     #xp-track { height: 3px; margin-top: 8px; }
     #xp-bar { background: #4f7f9a; }
+    #surv-clock { font-size: 8px; letter-spacing: .12em; color: #6b7472; margin-top: 7px; }
+    #surv-objective { font-size: 8px; line-height: 1.35; color: var(--accent-dark); margin-top: 3px; }
+    #surv-prompt {
+      position: fixed; left: 50%; bottom: clamp(96px, 16vh, 150px); transform: translateX(-50%);
+      z-index: 10; pointer-events: none; opacity: 0; transition: opacity .2s;
+      padding: 7px 14px; background: rgba(35,43,45,.82); color: #f3f1ea;
+      font-size: 9px; letter-spacing: .16em; white-space: nowrap;
+    }
+    #surv-prompt.show { opacity: 1; }
+    #surv-pack {
+      position: fixed; right: clamp(14px, 2.4vw, 30px); top: clamp(210px, 30vh, 300px);
+      z-index: 10; width: 220px; max-height: 52vh; overflow: auto; padding: 10px 12px;
+      pointer-events: auto; color: var(--ink); background: rgba(243,241,234,.94);
+      border: 1px solid rgba(35,43,45,.2); backdrop-filter: blur(6px);
+    }
+    .ow-head {
+      display: flex; justify-content: space-between; font-size: 9px;
+      letter-spacing: .16em; color: #6b7472; margin-bottom: 8px;
+    }
+    .ow-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .ow-grid div {
+      padding: 5px 6px; background: rgba(255,255,255,.45);
+      border: 1px solid rgba(35,43,45,.10);
+    }
+    .ow-grid span { display: block; font-size: 7px; letter-spacing: .10em; color: #8a918e; }
+    .ow-grid b { display: block; margin-top: 2px; font-size: 12px; }
+    .ow-line { margin-top: 7px; font-size: 8px; letter-spacing: .08em; color: #4f5a58; line-height: 1.5; }
+    .ow-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 8px; }
+    .ow-actions button {
+      cursor: pointer; border: 1px solid rgba(35,43,45,.2); padding: 6px 4px;
+      background: rgba(255,255,255,.55); color: var(--ink);
+      font: inherit; font-size: 8px; letter-spacing: .08em;
+    }
+    .ow-actions button:hover { background: rgba(217,139,66,.28); }
+    .map-legend {
+      display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 4px 8px;
+      font-size: 7px; letter-spacing: .06em; color: #6b7472;
+      border-top: 1px solid rgba(35,43,45,.10);
+    }
+    .map-legend i { display: inline-block; width: 6px; height: 6px; margin-right: 3px; vertical-align: middle; }
+    .lg-cache { background: #d2a13f; }
+    .lg-garage { background: #d05a3a; }
+    .lg-bunker { background: #a45b8c; }
+    .lg-camp { background: #5f9c7d; }
+    #ow-touch {
+      display: none; position: fixed; left: 50%; bottom: calc(160px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%); z-index: 10; gap: 5px; pointer-events: auto;
+    }
+    body.survival-on.mobile-ui #ow-touch { display: flex; }
+    #ow-touch button {
+      cursor: pointer; border: 1px solid rgba(35,43,45,.25); min-width: 46px;
+      background: rgba(243,241,234,.86); color: var(--ink); padding: 6px 7px;
+      font: inherit; font-size: 8px; letter-spacing: .08em;
+    }
+    #ow-touch button:active { background: rgba(217,139,66,.55); }
     #mission {
       position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(188px, 26vh, 252px);
       z-index: 9; width: 190px; padding: 9px 11px; pointer-events: none;
@@ -573,6 +631,16 @@
     body.compact-landscape #daily-text { font-size: 8px; margin: 2px 0 4px; }
     body.compact-landscape #daily-progress,
     body.compact-landscape #daily-reward { font-size: 7px; }
+    body.compact-landscape #surv-pack { top: 150px; width: 170px; max-height: 46vh; padding: 6px 8px; }
+    body.compact-landscape .ow-grid b { font-size: 10px; }
+    body.compact-landscape .ow-actions button { font-size: 6px; padding: 4px 2px; }
+    body.compact-landscape #surv-clock,
+    body.compact-landscape #surv-objective,
+    body.compact-landscape .ow-line { font-size: 6px; }
+    body.compact-landscape #surv-prompt { bottom: 78px; font-size: 7px; padding: 5px 9px; }
+    body.compact-landscape .map-legend { font-size: 6px; padding: 3px 6px; }
+    body.compact-landscape #ow-touch { bottom: 112px; }
+    body.compact-landscape #ow-touch button { min-width: 38px; font-size: 7px; padding: 4px 5px; }
     body.compact-landscape #survival,
     body.compact-landscape #mission { width: 150px; padding: 6px 8px; }
     body.compact-landscape .surv-head { font-size: 7px; margin-bottom: 4px; }
@@ -655,6 +723,12 @@
   <div id="minimap-wrap" class="ui-hidden">
     <canvas id="minimap" width="380" height="244"></canvas>
     <div class="map-label"><span>ROAD MAP</span><span id="map-dist">0.00 km</span></div>
+    <div class="map-legend">
+      <span><i class="lg-cache"></i>CACHE</span>
+      <span><i class="lg-garage"></i>GARAGE</span>
+      <span><i class="lg-bunker"></i>BUNKER</span>
+      <span><i class="lg-camp"></i>CAMP</span>
+    </div>
   </div>
 
   <div id="survival" class="ui-hidden">
@@ -667,7 +741,55 @@
       <label><span>CONDITION</span><span id="condition-val">100%</span></label>
       <div class="bar"><i id="condition-bar"></i></div>
     </div>
+    <div class="meter">
+      <label><span>HUNGER</span><span id="hunger-val">100%</span></label>
+      <div class="bar"><i id="hunger-bar"></i></div>
+    </div>
+    <div class="meter">
+      <label><span>THIRST</span><span id="thirst-val">100%</span></label>
+      <div class="bar"><i id="thirst-bar"></i></div>
+    </div>
+    <div class="meter">
+      <label><span>WARMTH</span><span id="warmth-val">100%</span></label>
+      <div class="bar"><i id="warmth-bar"></i></div>
+    </div>
+    <div id="surv-clock">DAY 1 · 06:00</div>
+    <div id="surv-objective">SCAVENGE LANDMARKS FOR SUPPLIES</div>
     <div id="xp-track"><i id="xp-bar"></i></div>
+  </div>
+
+  <div id="surv-prompt"></div>
+  <div id="surv-pack" class="ui-hidden">
+    <div class="ow-head"><span>SURVIVAL PACK</span><span id="ow-clock">06:00 · DAY 1</span></div>
+    <div class="ow-grid">
+      <div><span>rations</span><b id="ow-food">2</b></div>
+      <div><span>water</span><b id="ow-water">2</b></div>
+      <div><span>scrap</span><b id="ow-scrap">0</b></div>
+      <div><span>fuel cans</span><b id="ow-fuel-can">0</b></div>
+      <div><span>repair kits</span><b id="ow-repair-kit">0</b></div>
+      <div><span>bandages</span><b id="ow-bandage">0</b></div>
+    </div>
+    <div id="ow-gear" class="ow-line">TANK 0 · TYRES 0 · ARMOUR 0 · WEAPON 0</div>
+    <div id="ow-stats" class="ow-line">SITES 0 · CAMPS 0 · RAIDS 0 · NIGHTS 0</div>
+    <div class="ow-actions">
+      <button type="button" data-ow="eat">4 · EAT</button>
+      <button type="button" data-ow="drink">5 · DRINK</button>
+      <button type="button" data-ow="bandage">6 · BANDAGE</button>
+      <button type="button" data-ow="camp">7 · CAMP</button>
+      <button type="button" data-ow="scavenge">ENTER · LOOT</button>
+      <button type="button" data-ow="pack">TAB · CLOSE</button>
+      <button type="button" data-ow="craft-fuel">8 · CRAFT FUEL</button>
+      <button type="button" data-ow="craft-repair">9 · CRAFT REPAIR</button>
+      <button type="button" data-ow="craft-bandage">0 · CRAFT BANDAGE</button>
+      <button type="button" data-ow="use-fuel">USE FUEL CAN</button>
+      <button type="button" data-ow="use-repair">USE REPAIR KIT</button>
+      <button type="button" data-ow="tank">UPGRADE TANK</button>
+      <button type="button" data-ow="tyres">UPGRADE TYRES</button>
+      <button type="button" data-ow="armour">UPGRADE ARMOUR</button>
+      <button type="button" data-ow="weapon">UPGRADE WEAPON</button>
+      <button type="button" data-ow="reset-world">RESET WORLD</button>
+    </div>
+    <div class="settings-foot">Supplies and landmarks are stored in this browser for this world seed. Loot crates, bunkers and camps respawn as you drive.</div>
   </div>
 
   <div id="combat-hud" class="ui-hidden">
@@ -762,6 +884,17 @@
       <div class="tbtn" data-key="s">&#8595;<small>brake / rev</small></div>
       <div class="tbtn" data-key="w">&#8593;<small>drive</small></div>
     </div>
+  </div>
+
+  <div id="ow-touch">
+    <button type="button" data-ow="eat">EAT</button>
+    <button type="button" data-ow="drink">DRINK</button>
+    <button type="button" data-ow="bandage">HEAL</button>
+    <button type="button" data-ow="use-fuel">FUEL</button>
+    <button type="button" data-ow="use-repair">FIX</button>
+    <button type="button" data-ow="camp">CAMP</button>
+    <button type="button" data-ow="scavenge">LOOT</button>
+    <button type="button" data-ow="pack">PACK</button>
   </div>
 
   <div id="speed-control-wrap">
@@ -890,7 +1023,13 @@
           <span class="val" id="race-config-val">READY</span>
           <button id="race-new-2" data-dir="0">START RACE</button>
         </div>
-        <div class="settings-foot">Survival adds fuel, condition, XP levels and pickups. Traffic can be toggled with <b>L</b>; press <b>K</b> to start a checkpoint race, <b>J</b> for the next mission and <b>H</b> for the map.</div>
+        <div class="row">
+          <label>world clock</label>
+          <button data-ow="pack" data-dir="0">PACK</button>
+          <span class="val" id="ow-clock-val">06:00</span>
+          <button data-ow="reset-world" data-dir="0">RESET</button>
+        </div>
+        <div class="settings-foot">Open-world survival adds hunger, thirst, warmth, scavenging, crafting, camps, gear upgrades and raider threats. Press <b>Tab</b> for the pack, <b>4/5/6</b> to eat/drink/heal, <b>7</b> to camp, <b>Enter</b> to loot a landmark and <b>8/9/0</b> to craft. Fuel cans, repair kits and gear upgrades are in the pack. On a gamepad: <b>Y</b> loots, <b>B</b> opens the pack, and the D-pad eats/drinks. Traffic uses <b>L</b>, races <b>K</b>, missions <b>J</b> and the map <b>H</b>.</div>
       </div>
 
       <div class="tabpage" data-page="device">

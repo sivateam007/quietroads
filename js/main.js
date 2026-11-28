@@ -698,6 +698,8 @@ const dummyGeo = {
   arm: new THREE.BoxGeometry(0.16, 0.78, 0.18),
   head: new THREE.SphereGeometry(0.23, 12, 9),
   ring: new THREE.TorusGeometry(0.34, 0.045, 6, 16),
+  visor: new THREE.BoxGeometry(0.30, 0.08, 0.06),
+  weapon: new THREE.BoxGeometry(0.10, 0.10, 0.62),
   loot: new THREE.BoxGeometry(0.46, 0.46, 0.46),
 };
 const dummyMat = {
@@ -713,6 +715,15 @@ const dummyMat = {
     new THREE.MeshStandardMaterial({ color: 0x6fa8bd, emissive: 0x1c5064, emissiveIntensity: 0.6, roughness: 0.4 }),
     new THREE.MeshStandardMaterial({ color: 0xa98bd8, emissive: 0x4b2e7a, emissiveIntensity: 0.6, roughness: 0.4 }),
   ],
+};
+const enemyMat = {
+  base: new THREE.MeshStandardMaterial({ color: 0x2a2321, roughness: 0.85 }),
+  legs: new THREE.MeshStandardMaterial({ color: 0x3b3430, roughness: 0.82 }),
+  body: new THREE.MeshStandardMaterial({ color: 0x9b4734, roughness: 0.7 }),
+  arm: new THREE.MeshStandardMaterial({ color: 0x72392e, roughness: 0.74 }),
+  head: new THREE.MeshStandardMaterial({ color: 0x4a413a, roughness: 0.7 }),
+  visor: new THREE.MeshBasicMaterial({ color: 0xff6a4a }),
+  weapon: new THREE.MeshStandardMaterial({ color: 0x24292b, roughness: 0.45, metalness: 0.65 }),
 };
 const LOOT_KINDS = ['AMMO', 'HEALTH', 'ARMOUR', 'XP'];
 
@@ -1073,7 +1084,10 @@ function buildChunk(index) {
   nightLights.visible = STYLES[styleIndex].night;
   group.add(nightLights);
 
-  if (combat.enabled) buildCombatDummies(group, index, start, rand);
+  if (combat.enabled) {
+    buildCombatDummies(group, index, start, rand);
+    buildCombatEnemies(group, index, start, rand);
+  }
 
   scene.add(group);
   return { group, owned, nightLights, index };
@@ -1087,6 +1101,7 @@ const SHARED_GEO = new Set([
 ]);
 function disposeChunk(chunk) {
   removeChunkDummies(chunk.index);
+  removeChunkEnemies(chunk.index);
   scene.remove(chunk.group);
   chunk.group.traverse((o) => {
     if (o.isMesh && o.geometry && !SHARED_GEO.has(o.geometry)) o.geometry.dispose();
@@ -2068,7 +2083,7 @@ const combat = {
   reloading: false, reloadTimer: 0, fireCooldown: 0,
   autoFire: false, firing: false, aiming: false, kills: 0,
   target: null, damageDir: '', damageTimer: 0,
-  dummies: [], loot: [],
+  dummies: [], enemies: [], loot: [],
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2152,6 +2167,10 @@ function syncCombatUI() {
   $('ammo-val').textContent = combat.ammo[combat.weapon];
   $('reserve-val').textContent = combat.reserve[combat.weapon];
   $('reload-val').textContent = combat.reloading ? 'RELOADING' : 'READY';
+  const hostiles = $('hostiles-val');
+  if (hostiles) {
+    hostiles.textContent = combat.enemies.filter((e) => !e.dead && e.mesh.parent).length;
+  }
   const autoBtn = $('auto-fire-btn');
   autoBtn.textContent = `AUTO FIRE · ${combat.autoFire ? 'ON' : 'OFF'}`;
   autoBtn.classList.toggle('on', combat.autoFire);
@@ -2257,6 +2276,7 @@ function resetCombat() {
   clearCombatFx();
   clearCombatLoot();
   resetDummies();
+  resetEnemies();
   $('damage-dir').classList.remove('show');
   $('target-marker').classList.remove('active');
   $('damage-numbers').replaceChildren();
@@ -2328,6 +2348,90 @@ function buildCombatDummies(group, index, start, rand) {
   }
 }
 
+const RAIDER_HP = 120;
+function buildCombatEnemies(group, index, start, rand) {
+  for (let i = 0; i < 2; i++) {
+    const s = start + 118 + i * 76 + rand() * 20;
+    const side = rand() < 0.5 ? -1 : 1;
+    const offset = CFG.halfWidth + 9 + rand() * 6;
+    const p = sidePoint(s, side, offset);
+    p.y = groundY(p.x, p.z, p.y, offset);
+    const n = normalAt(s);
+    const toRoad = new THREE.Vector3(-n.x * side, 0, -n.z * side).normalize();
+    const along = new THREE.Vector3(-toRoad.z, 0, toRoad.x);
+    const jitter = (rand() - 0.5) * 2.2;
+    const coverPos = p.clone().addScaledVector(toRoad, 0.95).addScaledVector(along, jitter);
+    const stand = p.clone().addScaledVector(toRoad, -0.75).addScaledVector(along, jitter);
+
+    const cover = new THREE.Mesh(geoRock, dummyMat.base);
+    cover.position.set(coverPos.x, p.y + 0.36, coverPos.z);
+    cover.scale.set(1.45, 0.45, 0.95);
+    cover.rotation.y = rand() * Math.PI;
+    cover.castShadow = true;
+    group.add(cover);
+
+    const raider = new THREE.Group();
+    raider.position.copy(stand);
+    raider.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
+    raider.userData.combatAimY = 1.12;
+
+    const base = new THREE.Mesh(dummyGeo.base, enemyMat.base);
+    base.position.y = 0.05;
+    raider.add(base);
+
+    const legs = new THREE.Mesh(dummyGeo.legs, enemyMat.legs);
+    legs.position.y = 0.48;
+    legs.userData.combatZone = 'legs';
+    legs.castShadow = true;
+    raider.add(legs);
+
+    const body = new THREE.Mesh(dummyGeo.body, enemyMat.body);
+    body.position.y = 1.08;
+    body.userData.combatZone = 'body';
+    body.castShadow = true;
+    raider.add(body);
+
+    for (const sideX of [-1, 1]) {
+      const arm = new THREE.Mesh(dummyGeo.arm, enemyMat.arm);
+      arm.position.set(sideX * 0.42, 1.08, 0);
+      arm.rotation.z = sideX * 0.16;
+      arm.userData.combatZone = 'body';
+      raider.add(arm);
+    }
+
+    const head = new THREE.Mesh(dummyGeo.head, enemyMat.head);
+    head.position.y = 1.78;
+    head.userData.combatZone = 'head';
+    head.castShadow = true;
+    raider.add(head);
+
+    const visor = new THREE.Mesh(dummyGeo.visor, enemyMat.visor);
+    visor.position.set(0, 1.79, -0.22);
+    visor.userData.combatZone = 'head';
+    raider.add(visor);
+
+    const weapon = new THREE.Mesh(dummyGeo.weapon, enemyMat.weapon);
+    weapon.position.set(0.28, 1.12, -0.38);
+    weapon.rotation.x = -0.10;
+    weapon.userData.combatZone = 'body';
+    raider.add(weapon);
+
+    const record = {
+      mesh: raider, chunk: index, hp: RAIDER_HP, dead: false, fall: 0,
+      baseY: stand.y, s, t: side * offset, index: i, loot: null,
+      home: p.clone(), spawn: stand.clone(), cover: coverPos.clone(), coverStand: stand.clone(),
+      toRoad: toRoad.clone(), roadY: centerAt(s).y, d: offset,
+      state: 'patrol', sense: rand() * 0.2, los: false, alert: 0,
+      fireCooldown: 1.3 + rand() * 0.8, burst: 0, burstTimer: 0,
+      patrolPhase: rand() * Math.PI * 2, speed: 3.0 + rand() * 0.8,
+      accuracy: 0.80 + rand() * 0.10,
+    };
+    raider.userData.combatTarget = { type: 'enemy', object: raider, ref: record };
+    combat.enemies.push(record);
+    group.add(raider);
+  }
+}
+
 function removeLoot(loot) {
   scene.remove(loot.mesh);
   const i = combat.loot.indexOf(loot);
@@ -2353,6 +2457,32 @@ function resetDummies() {
     d.fall = 0;
     d.mesh.rotation.x = 0;
     d.mesh.position.y = d.baseY;
+  }
+}
+
+function removeChunkEnemies(index) {
+  for (let i = combat.enemies.length - 1; i >= 0; i--) {
+    const e = combat.enemies[i];
+    if (e.chunk !== index) continue;
+    if (e.loot) removeLoot(e.loot);
+    combat.enemies.splice(i, 1);
+  }
+}
+function resetEnemies() {
+  for (const e of combat.enemies) {
+    if (e.loot) removeLoot(e.loot);
+    e.hp = RAIDER_HP;
+    e.dead = false;
+    e.fall = 0;
+    e.mesh.rotation.set(0, Math.atan2(-e.toRoad.x, -e.toRoad.z), 0);
+    e.mesh.position.copy(e.spawn);
+    e.state = 'patrol';
+    e.sense = 0;
+    e.los = false;
+    e.alert = 0;
+    e.fireCooldown = 1.3;
+    e.burst = 0;
+    e.burstTimer = 0;
   }
 }
 
@@ -2459,9 +2589,10 @@ function ensureCombatFx() {
 
 function takeFx(pool) { return pool.find((p) => p.life <= 0) || pool[0]; }
 
-function spawnTracer(from, to) {
+function spawnTracer(from, to, color = 0xffd08a) {
   ensureCombatFx();
   const fx = takeFx(combatFx.tracers);
+  fx.line.material.color.setHex(color);
   const pos = fx.line.geometry.attributes.position;
   pos.setXYZ(0, from.x, from.y, from.z);
   pos.setXYZ(1, to.x, to.y, to.z);
@@ -2578,12 +2709,13 @@ function isDescendant(obj, ancestor) {
   while (o) { if (o === ancestor) return true; o = o.parent; }
   return false;
 }
-function combatRaycast(origin, dir, far, allow = null) {
+function combatRaycast(origin, dir, far, allow = null, ignore = null) {
   combatRaycaster.near = 0.15;
   combatRaycaster.far = far;
   combatRaycaster.set(origin, dir);
   const hits = combatRaycaster.intersectObjects(scene.children, true);
   for (const hit of hits) {
+    if (ignore && isDescendant(hit.object, ignore)) continue;
     if (allow && isDescendant(hit.object, allow)) return hit;
     if (!isIgnoredCombatObject(hit.object)) return hit;
   }
@@ -2622,6 +2754,11 @@ function combatTargets() {
       out.push(d.mesh.userData.combatTarget);
     }
   }
+  for (const e of combat.enemies) {
+    if (!e.dead && e.mesh.parent && e.mesh.userData.combatTarget) {
+      out.push(e.mesh.userData.combatTarget);
+    }
+  }
   return out;
 }
 function nearestCombatTarget() {
@@ -2630,16 +2767,18 @@ function nearestCombatTarget() {
   const h = headingAt(state.s) + state.yaw;
   const facing = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
   let best = null;
+  let bestScore = Infinity;
   for (const t of combatTargets()) {
     const p = targetPoint(t);
     const delta = p.clone().sub(from);
     const dist = delta.length();
+    const score = dist - (t.type === 'enemy' ? 20 : 0);
     if (dist < 4 || dist > range) continue;
     const dir = delta.clone().normalize();
     if (dir.dot(facing) < 0.05) continue;
     const hit = combatRaycast(from, dir, Math.max(0.5, dist - 0.6), t.object);
     if (hit && !isDescendant(hit.object, t.object)) continue;
-    if (!best || dist < best.dist) best = { ...t, dist };
+    if (score < bestScore) { bestScore = score; best = { ...t, dist }; }
   }
   return best;
 }
@@ -2664,6 +2803,7 @@ function applyCombatHit(hit, damage, point) {
     const t = o.userData?.combatTarget;
     if (t) {
       if (t.type === 'dummy') hitDummy(t.ref, dealt, zone, point);
+      else if (t.type === 'enemy') hitEnemy(t.ref, dealt, zone, point);
       else if (t.type === 'traffic') {
         t.ref.combatHp = Math.max(0, (t.ref.combatHp ?? 100) - dealt);
         showDamageNumber(point, dealt, zone);
@@ -2681,17 +2821,19 @@ function applyCombatHit(hit, damage, point) {
   return false;
 }
 
+function ensureShotBuffer() {
+  if (audio.shotBuf) return;
+  const len = Math.floor(audio.ctx.sampleRate * 0.09);
+  const buf = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  audio.shotBuf = buf;
+}
 function playGunshot(name) {
   if (!audio || state.muted) return;
   const ctx = audio.ctx;
   const now = ctx.currentTime;
-  if (!audio.shotBuf) {
-    const len = Math.floor(ctx.sampleRate * 0.09);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-    audio.shotBuf = buf;
-  }
+  ensureShotBuffer();
   const loud = name === 'RIFLE' ? 0.17 : name === 'SMG' ? 0.10 : 0.13;
   const osc = ctx.createOscillator();
   osc.type = 'square';
@@ -2772,6 +2914,21 @@ function hitDummy(d, dealt, zone, point) {
     toast('TARGET DOWN · SUPPLIES DROPPED');
   }
 }
+function hitEnemy(e, dealt, zone, point) {
+  if (e.dead) return;
+  showDamageNumber(point, dealt, zone);
+  e.hp = Math.max(0, e.hp - dealt);
+  e.alert = 8;
+  if (e.hp <= 0) {
+    e.dead = true;
+    e.fall = 0;
+    e.burst = 0;
+    combat.kills++;
+    spawnLoot(e);
+    addXp(32);
+    toast('RAIDER DOWN · SUPPLIES DROPPED');
+  }
+}
 
 function fireWeapon(target = null) {
   if (!combat.enabled || combat.reloading || combat.fireCooldown > 0) return false;
@@ -2823,6 +2980,171 @@ function updateTargetMarker() {
   marker.classList.add('active');
 }
 
+/* ---------- hostile raider AI ---------- */
+function enemyEye(e) {
+  return e.mesh.position.clone().add(new THREE.Vector3(0, 1.62, 0));
+}
+function enemyMuzzle(e) {
+  const rot = e.mesh.rotation.y;
+  const forward = new THREE.Vector3(-Math.sin(rot), 0, -Math.cos(rot));
+  return e.mesh.position.clone()
+    .addScaledVector(forward, 0.62)
+    .add(new THREE.Vector3(0, 1.15, 0));
+}
+function enemyHasLOS(e) {
+  const from = enemyEye(e);
+  const to = car.position.clone();
+  to.y += 1.0;
+  const delta = to.clone().sub(from);
+  const dist = delta.length();
+  if (dist < 1 || dist > 115) return false;
+  const hit = combatRaycast(from, delta.clone().normalize(), dist - 0.6, car, e.mesh);
+  return !!hit;
+}
+function damageDirFrom(from) {
+  const h = headingAt(state.s) + state.yaw;
+  const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+  const right = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
+  const incoming = car.position.clone().sub(from).setY(0).normalize();
+  const f = incoming.dot(forward);
+  const r = incoming.dot(right);
+  if (Math.abs(f) >= Math.abs(r)) return f < 0 ? 'front' : 'rear';
+  return r < 0 ? 'right' : 'left';
+}
+function playEnemyShot() {
+  if (!audio || state.muted) return;
+  ensureShotBuffer();
+  const ctx = audio.ctx;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(120, now);
+  osc.frequency.exponentialRampToValueAtTime(45, now + 0.06);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(0.05, now);
+  og.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  osc.connect(og); og.connect(audio.master);
+  osc.start(now); osc.stop(now + 0.09);
+
+  const noise = ctx.createBufferSource();
+  noise.buffer = audio.shotBuf;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'highpass'; filter.frequency.value = 520;
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(0.035, now);
+  ng.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+  noise.connect(filter); filter.connect(ng); ng.connect(audio.master);
+  noise.start(now); noise.stop(now + 0.07);
+}
+function enemyShoot(e) {
+  const from = enemyMuzzle(e);
+  const to = car.position.clone();
+  to.y += 1.05;
+  const delta = to.clone().sub(from);
+  const dist = delta.length();
+  const speedPenalty = Math.min(0.22, Math.abs(state.speed) * 0.0018);
+  const coverPenalty = e.state === 'cover' ? 0.08 : 0;
+  const chance = clamp(e.accuracy - dist * 0.0025 - speedPenalty - coverPenalty, 0.18, 0.82);
+  const hits = Math.random() < chance;
+  const end = hits ? to.clone() : to.clone().add(new THREE.Vector3(
+    (Math.random() - 0.5) * 4.5,
+    (Math.random() - 0.5) * 2.6,
+    (Math.random() - 0.5) * 4.5
+  ));
+  spawnTracer(from, end, 0xff6a4a);
+  spawnMuzzleFlash(from);
+  playEnemyShot();
+  if (hits) {
+    spawnSparks(to, 5);
+    damagePlayer(5 + Math.round(e.accuracy * 4) + (e.index === 1 ? 1 : 0), damageDirFrom(from));
+  }
+  state.shake = Math.min(1, state.shake + 0.02);
+}
+function faceToward(e, point) {
+  const dx = point.x - e.mesh.position.x;
+  const dz = point.z - e.mesh.position.z;
+  if (dx * dx + dz * dz > 0.04) e.mesh.rotation.y = Math.atan2(-dx, -dz);
+}
+function moveEnemy(e, target, speed, dt) {
+  const p = e.mesh.position;
+  const delta = target.clone().sub(p);
+  delta.y = 0;
+  const dist = delta.length();
+  if (dist > 0.25) p.addScaledVector(delta.normalize(), Math.min(dist, speed * dt));
+  const homeDelta = p.clone().sub(e.home);
+  homeDelta.y = 0;
+  if (homeDelta.length() > 26) {
+    homeDelta.setLength(26);
+    p.x = e.home.x + homeDelta.x;
+    p.z = e.home.z + homeDelta.z;
+  }
+  p.y = groundY(p.x, p.z, e.roadY, e.d);
+}
+function updateEnemies(dt) {
+  for (const e of combat.enemies) {
+    if (!e.mesh.parent) continue;
+    if (e.dead) {
+      if (e.fall < 1) {
+        e.fall = Math.min(1, e.fall + dt * 2.4);
+        const eased = 1 - Math.pow(1 - e.fall, 3);
+        e.mesh.rotation.x = -Math.PI * 0.48 * eased;
+        e.mesh.position.y = e.baseY - 0.06 * eased;
+      }
+      continue;
+    }
+
+    e.sense -= dt;
+    e.fireCooldown = Math.max(0, e.fireCooldown - dt);
+    e.alert = Math.max(0, e.alert - dt);
+    const dist = e.mesh.position.distanceTo(car.position);
+    if (e.sense <= 0) {
+      e.los = dist < 115 && enemyHasLOS(e);
+      e.sense = 0.18 + Math.random() * 0.12;
+    }
+
+    const engaged = dist < 95 && (e.los || e.alert > 0);
+    if (!engaged) {
+      e.state = 'patrol';
+      e.burst = 0;
+      e.patrolPhase += dt * 0.55;
+      const patrol = e.home.clone().add(new THREE.Vector3(
+        Math.cos(e.patrolPhase) * 2.8, 0, Math.sin(e.patrolPhase) * 2.8
+      ));
+      moveEnemy(e, patrol, 1.5, dt);
+      faceToward(e, patrol);
+      continue;
+    }
+
+    e.alert = 7;
+    if (dist < 13 || !e.los || dist > 48) {
+      e.state = 'chase';
+      moveEnemy(e, car.position, e.speed, dt);
+      faceToward(e, car.position);
+    } else {
+      e.state = 'cover';
+      moveEnemy(e, e.coverStand, 2.2, dt);
+      faceToward(e, car.position);
+    }
+
+    if (e.los && dist < 90) {
+      if (e.burst > 0) {
+        e.burstTimer -= dt;
+        if (e.burstTimer <= 0) {
+          enemyShoot(e);
+          e.burst--;
+          e.burstTimer = 0.16;
+          if (e.burst <= 0) e.fireCooldown = 1.5 + Math.random() * 0.8;
+        }
+      } else if (e.fireCooldown <= 0) {
+        e.burst = 2;
+        e.burstTimer = 0;
+      }
+    } else {
+      e.burst = 0;
+    }
+  }
+}
+
 function updateCombat(dt) {
   if (!combat.enabled) return;
   combat.fireCooldown = Math.max(0, combat.fireCooldown - dt);
@@ -2843,6 +3165,9 @@ function updateCombat(dt) {
 
   updateTargetMarker();
   updateDummies(dt);
+  updateEnemies(dt);
+  const hostiles = $('hostiles-val');
+  if (hostiles) hostiles.textContent = combat.enemies.filter((e) => !e.dead && e.mesh.parent).length;
   updateCombatLoot(dt);
   updateCombatFx(dt);
   if (combat.damageTimer > 0) {

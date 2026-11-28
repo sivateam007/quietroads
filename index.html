@@ -263,6 +263,16 @@
     .combat-stats b { color: #f3f1ea; font-weight: 700; }
     .combat-xp { height: 3px; margin-bottom: 7px; background: rgba(243,241,234,.18); }
     #combat-xp-bar { display: block; height: 100%; width: 0; background: #d9b16c; transition: width .2s; }
+    #combat-mission {
+      position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(188px, 26vh, 252px);
+      z-index: 9; width: 190px; padding: 9px 11px; pointer-events: none;
+      background: rgba(35,43,45,.72); color: #f3f1ea;
+      border: 1px solid rgba(243,241,234,.18); backdrop-filter: blur(4px);
+    }
+    #combat-mission-text { font-size: 10px; line-height: 1.35; margin-bottom: 7px; }
+    #combat-mission-track { height: 4px; background: rgba(243,241,234,.18); }
+    #combat-mission-bar { display: block; height: 100%; width: 0; background: #d9b16c; transition: width .2s; }
+    #combat-mission-reward { font-size: 8px; letter-spacing: .12em; margin-top: 5px; color: #c6d2ce; }
     .combat-meter { margin-bottom: 5px; }
     .combat-meter label {
       display: flex; justify-content: space-between; font-size: 8px;
@@ -521,6 +531,9 @@
     body.compact-landscape .combat-actions button { font-size: 7px; padding: 4px 1px; }
     body.compact-landscape .combat-stats { font-size: 6px; margin-bottom: 3px; }
     body.compact-landscape .combat-xp { margin-bottom: 4px; }
+    body.compact-landscape #combat-mission { top: 158px; width: 150px; padding: 6px 8px; }
+    body.compact-landscape #combat-mission-text { font-size: 8px; margin-bottom: 4px; }
+    body.compact-landscape #combat-mission-reward { font-size: 7px; margin-top: 3px; }
     body.compact-landscape #crosshair { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
     body.compact-landscape #damage-dir { top: 50%; font-size: 8px; }
     body.compact-landscape #level-banner { top: 12%; font-size: 7px; padding: 5px 9px; }
@@ -624,6 +637,13 @@
       <button id="combat-fire-btn" type="button">FIRE</button>
       <button id="combat-reload-btn" type="button">RELOAD</button>
     </div>
+  </div>
+
+  <div id="combat-mission" class="ui-hidden">
+    <div class="mission-title"><span>COMBAT MISSION</span><span id="combat-mission-kind">PURGE</span></div>
+    <div id="combat-mission-text">Down raiders.</div>
+    <div id="combat-mission-track"><i id="combat-mission-bar"></i></div>
+    <div id="combat-mission-reward">+0 XP</div>
   </div>
 
   <div id="mission" class="ui-hidden">

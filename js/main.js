@@ -2073,6 +2073,13 @@ const WEAPONS = [
   { name: 'SMG', mag: 30, reserve: 180, damage: 16, rpm: 720, reload: 1.9, range: 95, spread: 0.040, auto: true },
   { name: 'RIFLE', mag: 24, reserve: 144, damage: 32, rpm: 480, reload: 2.2, range: 190, spread: 0.012, auto: true },
 ];
+const COMBAT_MISSIONS = [
+  { kind: 'PURGE', need: (l) => 3 + Math.floor(l / 2), xp: (l) => 90 + l * 30, ammo: (l) => 25 + l * 4, armour: (l) => 12 + l * 2 },
+  { kind: 'HEADSHOT', need: (l) => 3 + Math.floor(l / 3), xp: (l) => 110 + l * 30, ammo: (l) => 35 + l * 5, armour: () => 0 },
+  { kind: 'WAVE', need: () => 2, xp: (l) => 150 + l * 40, ammo: (l) => 45 + l * 5, armour: (l) => 20 + l * 3 },
+  { kind: 'SCAVENGE', need: (l) => 3 + Math.floor(l / 4), xp: (l) => 100 + l * 25, ammo: (l) => 15 + l * 3, armour: (l) => 12 + l * 2 },
+  { kind: 'PATROL', need: (l) => 600 + l * 180, xp: (l) => 120 + l * 30, ammo: (l) => 25 + l * 4, armour: (l) => 10 + l * 2 },
+];
 const combat = {
   enabled: COMBAT_ENABLED,
   health: 100, maxHealth: 100,
@@ -2086,7 +2093,7 @@ const combat = {
   dummies: [], enemies: [], loot: [],
   wave: 0, waveTimer: 7, waveActive: false, waveQuota: 0, waveKills: 0,
   deaths: 0, bestWave: 0, dead: false, deathTimer: 0, respawnGrace: 0,
-  levelBannerTimer: 0,
+  levelBannerTimer: 0, mission: null, missionStep: 0, missionCooldown: 0,
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2206,6 +2213,88 @@ function syncCombatUI() {
   document.querySelectorAll('#combat-hud [data-weapon]').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.weapon) === combat.weapon);
   });
+  updateCombatMissionUI();
+}
+
+function combatMissionMessage(m) {
+  if (!m) return 'Next mission deploying.';
+  const progress = m.kind === 'PATROL'
+    ? `${Math.round(m.progress)} / ${m.need} m`
+    : `${Math.floor(m.progress)} / ${m.need}`;
+  switch (m.kind) {
+    case 'PURGE': return `Down hostile raiders · ${progress}`;
+    case 'HEADSHOT': return `Land headshots on raiders · ${progress}`;
+    case 'WAVE': return `Clear hostile waves · ${progress}`;
+    case 'SCAVENGE': return `Collect supply drops · ${progress}`;
+    case 'PATROL': return `Drive under fire · ${progress}`;
+    default: return `Complete objective · ${progress}`;
+  }
+}
+function updateCombatMissionUI() {
+  if (!combat.enabled) return;
+  const panel = $('combat-mission');
+  if (!panel) return;
+  const m = combat.mission;
+  panel.classList.toggle('ui-hidden', survival.active || !m);
+  if (!m || survival.active) return;
+  $('combat-mission-kind').textContent = m.kind;
+  $('combat-mission-text').textContent = combatMissionMessage(m);
+  $('combat-mission-bar').style.width = `${clamp(m.progress / m.need * 100, 0, 100)}%`;
+  const rewards = [`+${m.xp} XP`];
+  if (m.ammo) rewards.push(`+${m.ammo} AMMO`);
+  if (m.armour) rewards.push(`+${m.armour} ARMOUR`);
+  $('combat-mission-reward').textContent = rewards.join(' · ');
+}
+function startCombatMission(forceKind = null, silent = false) {
+  if (!combat.enabled) return;
+  const def = COMBAT_MISSIONS[combat.missionStep % COMBAT_MISSIONS.length];
+  combat.missionStep++;
+  const level = survival.level;
+  combat.mission = {
+    kind: forceKind || def.kind,
+    need: def.need(level), progress: 0, uiClock: 0,
+    xp: def.xp(level), ammo: def.ammo(level), armour: def.armour(level),
+  };
+  combat.missionCooldown = 0;
+  updateCombatMissionUI();
+  if (!silent) toast(`COMBAT MISSION · ${combat.mission.kind}`);
+}
+function completeCombatMission() {
+  const m = combat.mission;
+  if (!m) return;
+  combat.mission = null;
+  combat.missionCooldown = 3.5;
+  updateCombatMissionUI();
+  addXp(m.xp);
+  if (m.ammo) addAmmo(-1, m.ammo);
+  if (m.armour) addArmour(m.armour);
+  toast(`MISSION COMPLETE · +${m.xp} XP`);
+}
+function advanceCombatMission(kind, amount = 1) {
+  const m = combat.mission;
+  if (!combat.enabled || !m || m.kind !== kind || m.progress >= m.need) return;
+  m.progress = Math.min(m.need, m.progress + amount);
+  updateCombatMissionUI();
+  if (m.progress >= m.need) completeCombatMission();
+}
+function updateCombatMission(dt) {
+  if (!combat.enabled || combat.dead) return;
+  if (!combat.mission) {
+    if (combat.missionCooldown > 0) {
+      combat.missionCooldown -= dt;
+      if (combat.missionCooldown <= 0) startCombatMission();
+    }
+    return;
+  }
+  const m = combat.mission;
+  if (m.kind !== 'PATROL' || Math.abs(state.speed) <= 1) return;
+  m.progress = Math.min(m.need, m.progress + Math.abs(state.speed) * dt);
+  m.uiClock += dt;
+  if (m.uiClock >= 0.15) {
+    m.uiClock = 0;
+    updateCombatMissionUI();
+  }
+  if (m.progress >= m.need) completeCombatMission();
 }
 
 function selectWeapon(index) {
@@ -2313,6 +2402,10 @@ function resetCombat() {
   combat.dead = false;
   combat.deathTimer = 0;
   combat.respawnGrace = 0;
+  combat.mission = null;
+  combat.missionStep = 0;
+  combat.missionCooldown = 0;
+  startCombatMission(null, true);
   clearTimeout(combat.levelBannerTimer);
   $('level-banner').classList.remove('show');
   clearCombatFx();
@@ -2662,6 +2755,7 @@ function collectLoot(loot) {
   else if (loot.kind === 'ARMOUR') addArmour(loot.amount);
   else addXp(loot.amount);
   toast(`LOOT · ${loot.kind} +${Math.round(loot.amount)}`);
+  advanceCombatMission('SCAVENGE');
 }
 function updateCombatLoot(dt) {
   for (let i = combat.loot.length - 1; i >= 0; i--) {
@@ -3076,7 +3170,9 @@ function hitEnemy(e, dealt, zone, point) {
   showDamageNumber(point, dealt, zone);
   e.hp = Math.max(0, e.hp - dealt);
   e.alert = 8;
-  if (e.hp <= 0) {
+  const headshot = zone === 'head';
+  const killed = e.hp <= 0;
+  if (killed) {
     e.dead = true;
     e.fall = 0;
     e.burst = 0;
@@ -3086,6 +3182,8 @@ function hitEnemy(e, dealt, zone, point) {
     addXp(32);
     toast('RAIDER DOWN · SUPPLIES DROPPED');
   }
+  if (headshot) advanceCombatMission('HEADSHOT');
+  if (killed) advanceCombatMission('PURGE');
 }
 
 function fireWeapon(target = null) {
@@ -3329,6 +3427,7 @@ function finishWave() {
   dropLoot(combat.wave % 2 === 0 ? 'ARMOUR' : 'HEALTH',
     clamp(1 + Math.floor(combat.wave / 2), 1, 3), pos);
   toast(`WAVE ${combat.wave} CLEAR · +${bonus} XP`);
+  advanceCombatMission('WAVE');
   syncCombatUI();
 }
 function updateWaves(dt) {
@@ -3342,12 +3441,18 @@ function updateWaves(dt) {
     if (combat.waveTimer <= 0) startWave();
     return;
   }
-  if (activeWaveEnemies().length === 0) finishWave();
+  const active = activeWaveEnemies().length;
+  const missing = combat.waveQuota - combat.waveKills - active;
+  for (let i = 0; i < missing; i++) {
+    spawnWaveEnemy(combat.waveKills + active + i);
+  }
+  if (combat.waveKills >= combat.waveQuota) finishWave();
 }
 
 function updateCombat(dt) {
   if (!combat.enabled || combat.dead) return;
   combat.respawnGrace = Math.max(0, combat.respawnGrace - dt);
+  updateCombatMission(dt);
   combat.fireCooldown = Math.max(0, combat.fireCooldown - dt);
   if (combat.reloading) {
     combat.reloadTimer -= dt;

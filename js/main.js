@@ -2085,6 +2085,8 @@ const combat = {
   target: null, damageDir: '', damageTimer: 0,
   dummies: [], enemies: [], loot: [],
   wave: 0, waveTimer: 7, waveActive: false, waveQuota: 0, waveKills: 0,
+  deaths: 0, bestWave: 0, dead: false, deathTimer: 0, respawnGrace: 0,
+  levelBannerTimer: 0,
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2136,6 +2138,25 @@ function toast(message) {
 }
 function xpNeeded(level) { return 120 + level * 80; }
 
+function combatLevelUp(level) {
+  const health = 24 + Math.min(24, level * 3);
+  const armour = 18 + Math.min(22, level * 3);
+  const ammo = 20 + level * 5;
+  combat.health = Math.min(combat.maxHealth, combat.health + health);
+  combat.armour = Math.min(combat.maxArmour, combat.armour + armour);
+  WEAPONS.forEach((w, i) => {
+    combat.reserve[i] = Math.min(w.reserve * 2, combat.reserve[i] + ammo + i * 6);
+  });
+  const banner = $('level-banner');
+  if (banner) {
+    banner.textContent = `LEVEL ${level} · +${health} HEALTH · +${armour} ARMOUR · +${ammo} AMMO`;
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+    clearTimeout(combat.levelBannerTimer);
+    combat.levelBannerTimer = setTimeout(() => banner.classList.remove('show'), 2500);
+  }
+}
 function addXp(amount) {
   survival.xp += amount;
   while (survival.xp >= xpNeeded(survival.level)) {
@@ -2144,7 +2165,8 @@ function addXp(amount) {
     survival.maxFuel = 100 + (survival.level - 1) * 8;
     survival.fuel = survival.maxFuel;
     survival.condition = Math.min(100, survival.condition + 28);
-    toast(`LEVEL ${survival.level} · FULL SERVICE`);
+    if (combat.enabled) combatLevelUp(survival.level);
+    else toast(`LEVEL ${survival.level} · FULL SERVICE`);
   }
   if (combat.enabled) syncCombatUI();
 }
@@ -2174,6 +2196,10 @@ function syncCombatUI() {
   if (hostiles) {
     hostiles.textContent = combat.enemies.filter((e) => !e.dead && e.mesh.parent).length;
   }
+  $('kills-val').textContent = combat.kills;
+  $('best-wave-val').textContent = combat.bestWave;
+  $('deaths-val').textContent = combat.deaths;
+  $('combat-xp-bar').style.width = `${clamp(survival.xp / xpNeeded(survival.level) * 100, 0, 100)}%`;
   const autoBtn = $('auto-fire-btn');
   autoBtn.textContent = `AUTO FIRE · ${combat.autoFire ? 'ON' : 'OFF'}`;
   autoBtn.classList.toggle('on', combat.autoFire);
@@ -2227,7 +2253,7 @@ function showDamageDirection(dir) {
 }
 
 function damagePlayer(amount, dir = 'front') {
-  if (!combat.enabled || amount <= 0) return;
+  if (!combat.enabled || combat.dead || combat.respawnGrace > 0 || amount <= 0) return;
   let incoming = amount;
   if (combat.armour > 0) {
     const absorbed = Math.min(combat.armour, incoming * 0.65);
@@ -2237,6 +2263,7 @@ function damagePlayer(amount, dir = 'front') {
   combat.health = Math.max(0, combat.health - incoming);
   showDamageDirection(dir);
   syncCombatUI();
+  if (combat.health <= 0) onCombatDeath();
 }
 
 function healPlayer(amount) {
@@ -2281,6 +2308,13 @@ function resetCombat() {
   combat.waveActive = false;
   combat.waveQuota = 0;
   combat.waveKills = 0;
+  combat.deaths = 0;
+  combat.bestWave = 0;
+  combat.dead = false;
+  combat.deathTimer = 0;
+  combat.respawnGrace = 0;
+  clearTimeout(combat.levelBannerTimer);
+  $('level-banner').classList.remove('show');
   clearCombatFx();
   clearCombatLoot();
   for (const e of [...combat.enemies]) if (e.wave) removeEnemy(e);
@@ -2290,7 +2324,78 @@ function resetCombat() {
   $('target-marker').classList.remove('active');
   $('damage-numbers').replaceChildren();
   $('hit-marker').classList.remove('show');
+  $('combat-death').classList.add('ui-hidden');
   syncCombatUI();
+}
+
+function updateDeathScreen() {
+  if (!combat.enabled) return;
+  $('combat-death').classList.toggle('ui-hidden', !combat.dead);
+  if (!combat.dead) return;
+  $('death-kills').textContent = combat.kills;
+  $('death-wave').textContent = combat.bestWave;
+  $('death-deaths').textContent = combat.deaths;
+  $('respawn-count').textContent = `RESPAWN IN ${Math.max(1, Math.ceil(combat.deathTimer))}`;
+}
+
+function onCombatDeath() {
+  if (combat.dead) return;
+  combat.dead = true;
+  combat.deaths++;
+  combat.deathTimer = 5;
+  combat.bestWave = Math.max(combat.bestWave, combat.wave);
+  combat.firing = false;
+  combat.aiming = false;
+  combat.autoFire = false;
+  combat.target = null;
+  state.speed = 0;
+  state.cruise = null;
+  if (speedControl) speedControl.value = '0';
+  if (speedTargetEl) speedTargetEl.textContent = 'OFF';
+  for (const e of [...combat.enemies]) {
+    if (e.wave || e.mesh.position.distanceTo(car.position) < 120) removeEnemy(e);
+  }
+  combat.waveActive = false;
+  combat.waveTimer = 6;
+  combat.waveKills = 0;
+  $('damage-dir').classList.remove('show');
+  $('target-marker').classList.remove('active');
+  updateDeathScreen();
+  syncCombatUI();
+  toast('DOWN · RESPAWNING');
+}
+
+function respawnPlayer() {
+  if (!combat.enabled || !combat.dead) return;
+  const lostXp = Math.floor(survival.xp * 0.25);
+  survival.xp -= lostXp;
+  WEAPONS.forEach((w, i) => {
+    combat.reserve[i] = Math.floor(combat.reserve[i] * 0.65);
+  });
+  if (survival.active) survival.condition = Math.max(10, survival.condition - 12);
+  combat.health = combat.maxHealth;
+  combat.armour = 0;
+  combat.reloading = false;
+  combat.reloadTimer = 0;
+  combat.fireCooldown = 0;
+  combat.dead = false;
+  combat.deathTimer = 0;
+  combat.respawnGrace = 2.5;
+  combat.waveTimer = 6;
+  state.speed = 0;
+  state.cruise = null;
+  if (speedControl) speedControl.value = '0';
+  if (speedTargetEl) speedTargetEl.textContent = 'OFF';
+  updateDeathScreen();
+  syncUI();
+  toast(`RESPAWN · -${lostXp} XP · AMMO LOST`);
+}
+
+function updateCombatDeath(dt) {
+  if (!combat.dead) return;
+  combat.deathTimer -= dt;
+  updateDeathScreen();
+  if (combat.deathTimer <= 0) respawnPlayer();
 }
 
 /* ---------- roadside practice dummies and loot ----------
@@ -3179,7 +3284,7 @@ function updateEnemies(dt) {
       faceToward(e, car.position);
     }
 
-    if (e.los && dist < 90) {
+    if (e.los && dist < 90 && combat.respawnGrace <= 0) {
       if (e.burst > 0) {
         e.burstTimer -= dt;
         if (e.burstTimer <= 0) {
@@ -3204,6 +3309,7 @@ function activeWaveEnemies() {
 }
 function startWave() {
   combat.wave++;
+  combat.bestWave = Math.max(combat.bestWave, combat.wave);
   combat.waveActive = true;
   combat.waveKills = 0;
   combat.waveQuota = Math.min(6, 2 + Math.floor((combat.wave + survival.level - 1) / 2));
@@ -3240,7 +3346,8 @@ function updateWaves(dt) {
 }
 
 function updateCombat(dt) {
-  if (!combat.enabled) return;
+  if (!combat.enabled || combat.dead) return;
+  combat.respawnGrace = Math.max(0, combat.respawnGrace - dt);
   combat.fireCooldown = Math.max(0, combat.fireCooldown - dt);
   if (combat.reloading) {
     combat.reloadTimer -= dt;
@@ -3552,10 +3659,6 @@ function updateSurvival(dt) {
   ensurePickups(state.s);
   updatePickups(dt);
   updateMission(dt);
-  if (toastTimer > 0) {
-    toastTimer -= dt;
-    if (toastTimer <= 0) toastEl.classList.remove('show');
-  }
   syncSurvivalUI();
 }
 
@@ -4293,6 +4396,8 @@ document.querySelectorAll('#combat-hud [data-weapon]').forEach((btn) => {
 });
 $('auto-fire-btn').addEventListener('click', toggleAutoFire);
 $('combat-reload-btn').addEventListener('click', startReload);
+$('respawn-now-btn').addEventListener('click', respawnPlayer);
+$('death-restart-btn').addEventListener('click', restart);
 
 const fireBtn = $('combat-fire-btn');
 const releaseFire = (e) => {
@@ -4411,6 +4516,11 @@ window.addEventListener('keydown', (e) => {
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'backspace', 'f4'].includes(k)) e.preventDefault();
   keys[k] = true;
   if (e.repeat) return;
+  if (combat.enabled && combat.dead) {
+    if (k === 'enter' || k === 'r') respawnPlayer();
+    else if (k === 'backspace') restart();
+    return;
+  }
   if (k === 'escape') {
     if (!settings.classList.contains('hidden')) setSettings(false);
     else setRunning(!state.running);
@@ -4709,15 +4819,23 @@ function frame(now) {
 
   pollGamepad();
   updateImpact(dt);
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) toastEl.classList.remove('show');
+  }
   if (state.running) {
-    updateCar(dt);
-    updateSurvival(dt);
-    updateCombat(dt);
-    updateTraffic(dt);
-    survival.mapClock += dt;
-    if (survival.mapClock > 0.1) {
-      drawMap();
-      survival.mapClock = 0;
+    if (combat.enabled && combat.dead) {
+      updateCombatDeath(dt);
+    } else {
+      updateCar(dt);
+      updateSurvival(dt);
+      updateCombat(dt);
+      updateTraffic(dt);
+      survival.mapClock += dt;
+      if (survival.mapClock > 0.1) {
+        drawMap();
+        survival.mapClock = 0;
+      }
     }
   }
   ensureChunks(state.s);

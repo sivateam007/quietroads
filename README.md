@@ -43,7 +43,8 @@ Add `?combat=1` for the experimental survival-shooter layer: **1/2/3** select PI
 auto-fire (locks onto the nearest visible hostile or target), **Backspace** restarts.
 The combat HUD also has FIRE and RELOAD buttons for touch screens. Roadside raiders patrol,
 chase, take cover and shoot back, and timed waves escalate ahead of you; watch the WAVE/HOSTILES
-readout and damage-direction flashes.
+readout and damage-direction flashes. Going down opens a respawn screen: **R**/**Enter** or
+RESPAWN NOW skips the countdown, RESTART RUN or **Backspace** resets the run.
 The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL tabs with traffic density, race controls
 and a shareable world code.
 A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
@@ -72,6 +73,7 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 | Practice targets | Seeded roadside dummies with head/body/leg hitboxes, damage numbers, hit markers, critical hits, knockdown animation and ammo/health/armour/XP loot drops |
 | Hostile raiders | Two seeded enemies per chunk with patrol/chase/cover states, line-of-sight checks, two-round bursts, distance/speed-based accuracy, return fire, directional player damage, red tracers, knockdowns, XP and loot; auto-fire prefers hostiles |
 | Waves and loot | Timed waves spawn ahead of the car with more, tougher and more accurate raiders; clearing a wave grants bonus XP and a supply crate. Drops are need-biased toward health, armour or ammo and scale in tier with wave/level, with a short pickup delay |
+| Death and levels | Zero health freezes the drive and opens a downed screen with kills, best wave and deaths; auto-respawn after five seconds or skip manually. Respawning clears nearby threats, grants two seconds of immunity and costs 25% of level XP plus 35% of reserve ammo. Level-ups grant health, armour and ammo with a banner, and the combat HUD tracks kills, best wave, deaths and XP progress |
 | Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button |
 | World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming |
 | Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |
@@ -119,7 +121,8 @@ modes, survival resources, AI traffic, checkpoint races, a live road map with tr
 controls, procedural audio, night lighting and a cinematic grade with optional bloom. The flag-gated
 combat layer can now fire PISTOL / SMG / RIFLE rounds at the world, traffic, roadside practice
 dummies and hostile raiders that chase, take cover and shoot back with hit zones, damage numbers,
-knockdowns and tiered loot, while escalating waves raise the pressure.
+knockdowns and tiered loot, while escalating waves, death/respawn penalties and level-up supply
+drops raise the pressure.
 A fully polished commercial driving game would still need:
 
 - sculpted vehicle bodies and formally licensed vehicle designs

@@ -256,6 +256,13 @@
     }
     #wave-val { color: #f0c68f; font-weight: 700; }
     #hostiles-val { color: #ff9b73; font-weight: 700; }
+    .combat-stats {
+      display: flex; justify-content: space-between; margin-bottom: 5px;
+      font-size: 7px; letter-spacing: .10em; color: #c6d2ce;
+    }
+    .combat-stats b { color: #f3f1ea; font-weight: 700; }
+    .combat-xp { height: 3px; margin-bottom: 7px; background: rgba(243,241,234,.18); }
+    #combat-xp-bar { display: block; height: 100%; width: 0; background: #d9b16c; transition: width .2s; }
     .combat-meter { margin-bottom: 5px; }
     .combat-meter label {
       display: flex; justify-content: space-between; font-size: 8px;
@@ -362,6 +369,47 @@
     #damage-dir.show { opacity: 1; }
     #damage-dir[data-dir="left"] { left: 7%; transform: none; }
     #damage-dir[data-dir="right"] { left: auto; right: 7%; transform: none; }
+    #level-banner {
+      position: fixed; left: 50%; top: 17%; z-index: 12; display: none;
+      transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+      padding: 7px 16px; background: rgba(180,116,42,.82); color: #fff5dd;
+      font-size: 10px; letter-spacing: .12em; text-shadow: 0 1px 4px rgba(0,0,0,.6);
+    }
+    body.combat-on #level-banner.show { display: block; animation: level-pop 2.4s ease-out forwards; }
+    @keyframes level-pop {
+      0% { opacity: 0; transform: translate(-50%, 12px); }
+      14% { opacity: 1; transform: translate(-50%, 0); }
+      78% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-50%, -10px); }
+    }
+    #combat-death {
+      position: fixed; inset: 0; z-index: 19; display: flex;
+      align-items: center; justify-content: center; pointer-events: auto;
+      background: rgba(18,22,23,.78); backdrop-filter: blur(6px);
+    }
+    .death-card {
+      width: min(90vw, 420px); padding: clamp(20px, 4vw, 36px);
+      text-align: center; background: rgba(35,43,45,.94); color: #f3f1ea;
+      border: 1px solid rgba(243,241,234,.18);
+      box-shadow: 0 24px 70px rgba(0,0,0,.35);
+    }
+    .death-title {
+      font-size: clamp(34px, 8vw, 64px); font-weight: 700;
+      letter-spacing: .22em; color: #e0674f;
+    }
+    .death-sub { margin-top: 6px; font-size: 9px; letter-spacing: .14em; color: #c6d2ce; }
+    .death-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 24px 0; }
+    .death-stats div { padding: 10px 4px; background: rgba(255,255,255,.05); }
+    .death-stats span { display: block; font-size: 8px; letter-spacing: .14em; color: #c6d2ce; }
+    .death-stats b { display: block; margin-top: 5px; font-size: 20px; }
+    #respawn-count { font-size: 10px; letter-spacing: .16em; color: #f0c68f; margin-bottom: 12px; }
+    .death-actions { display: flex; gap: 8px; }
+    .death-actions button {
+      flex: 1; cursor: pointer; pointer-events: auto;
+      border: 1px solid rgba(243,241,234,.22); background: rgba(255,255,255,.08);
+      color: #f3f1ea; font: inherit; font-size: 9px; letter-spacing: .12em; padding: 10px 6px;
+    }
+    .death-actions button:first-child { background: rgba(217,139,66,.62); }
 
     /* ---------- Touch controls ---------- */
     #touch { position: fixed; inset: auto 0 0 0; z-index: 10; display: none; padding: 0 18px 22px; justify-content: space-between; }
@@ -471,8 +519,20 @@
     body.compact-landscape .combat-slots button { font-size: 6px; padding: 3px 1px; }
     body.compact-landscape #auto-fire-btn { font-size: 7px; padding: 4px; }
     body.compact-landscape .combat-actions button { font-size: 7px; padding: 4px 1px; }
+    body.compact-landscape .combat-stats { font-size: 6px; margin-bottom: 3px; }
+    body.compact-landscape .combat-xp { margin-bottom: 4px; }
     body.compact-landscape #crosshair { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
     body.compact-landscape #damage-dir { top: 50%; font-size: 8px; }
+    body.compact-landscape #level-banner { top: 12%; font-size: 7px; padding: 5px 9px; }
+    body.compact-landscape .death-card { width: min(92vw, 340px); padding: 14px; }
+    body.compact-landscape .death-title { font-size: 34px; }
+    body.compact-landscape .death-sub { font-size: 7px; }
+    body.compact-landscape .death-stats { margin: 12px 0; gap: 6px; }
+    body.compact-landscape .death-stats div { padding: 6px 2px; }
+    body.compact-landscape .death-stats span { font-size: 6px; }
+    body.compact-landscape .death-stats b { font-size: 16px; margin-top: 3px; }
+    body.compact-landscape #respawn-count { font-size: 8px; margin-bottom: 8px; }
+    body.compact-landscape .death-actions button { padding: 7px 4px; font-size: 7px; }
   </style>
   <script type="importmap">
     {
@@ -536,6 +596,12 @@
       <span>WAVE <span id="wave-val">0</span></span>
       <span>HOSTILES <span id="hostiles-val">0</span></span>
     </div>
+    <div class="combat-stats">
+      <span>KILLS <b id="kills-val">0</b></span>
+      <span>BEST <b id="best-wave-val">0</b></span>
+      <span>DEATHS <b id="deaths-val">0</b></span>
+    </div>
+    <div class="combat-xp"><i id="combat-xp-bar"></i></div>
     <div class="combat-meter">
       <label><span>HEALTH</span><span id="health-val">100%</span></label>
       <div class="bar"><i id="health-bar"></i></div>
@@ -574,6 +640,23 @@
   <div id="damage-numbers"></div>
   <div id="hit-marker"></div>
   <div id="damage-dir"></div>
+  <div id="level-banner"></div>
+  <div id="combat-death" class="ui-hidden">
+    <div class="death-card">
+      <div class="death-title">DOWN</div>
+      <div class="death-sub">The road keeps moving. You do not.</div>
+      <div class="death-stats">
+        <div><span>KILLS</span><b id="death-kills">0</b></div>
+        <div><span>BEST WAVE</span><b id="death-wave">0</b></div>
+        <div><span>DEATHS</span><b id="death-deaths">0</b></div>
+      </div>
+      <div id="respawn-count">RESPAWN IN 5</div>
+      <div class="death-actions">
+        <button id="respawn-now-btn" type="button">RESPAWN NOW</button>
+        <button id="death-restart-btn" type="button">RESTART RUN</button>
+      </div>
+    </div>
+  </div>
 
   <div id="touch">
     <div class="tgroup">

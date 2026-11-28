@@ -161,11 +161,12 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 30. Step 3: added seeded roadside practice dummies with separate head/body/leg hitboxes and damage multipliers, floating damage numbers, hit marker and sound, knockdown animation, XP/kill tracking and four loot-drop types collected by driving nearby.
 31. Step 4: added seeded hostile raiders with patrol/chase/cover state machine, throttled line-of-sight checks, two-round burst fire, distance/speed/cover accuracy penalties, directional player damage, red tracers and enemy gunshots, hit zones, knockdowns, loot and hostile-priority auto-fire.
 32. Step 5: added escalating timed waves that spawn ahead of the car with more, tougher and more accurate raiders, plus wave-clear XP/supply rewards, need-biased loot selection, tier-scaled drop amounts and a short pickup delay.
+33. Step 6: added a downed state that freezes driving, shows kills/best wave/deaths, clears nearby threats and auto-respawns after five seconds or on demand. Respawn costs 25% of level XP and 35% of reserve ammo and grants two seconds of immunity. Combat level-ups now grant health, armour and ammo with a banner, and the HUD tracks kills, best wave, deaths and XP progress. Toast timing also moved into the frame loop so messages expire outside survival mode.
 
 **Phase 9 — remaining polish**
-33. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-34. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-35. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+34. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+35. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+36. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
 
 ## 5. Important constraint
 

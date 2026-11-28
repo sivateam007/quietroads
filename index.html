@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#cfe0e4" />
   <title>Quiet Roads — endless driving</title>
   <style>
@@ -38,7 +38,10 @@
     #hud {
       position: fixed; inset: 0; pointer-events: none;
       display: flex; flex-direction: column; justify-content: space-between;
-      padding: clamp(14px, 2.4vw, 30px);
+      padding: calc(clamp(14px, 2.4vw, 30px) + env(safe-area-inset-top, 0px))
+        calc(clamp(14px, 2.4vw, 30px) + env(safe-area-inset-right, 0px))
+        calc(clamp(14px, 2.4vw, 30px) + env(safe-area-inset-bottom, 0px))
+        calc(clamp(14px, 2.4vw, 30px) + env(safe-area-inset-left, 0px));
       opacity: 0; transition: opacity .5s;
     }
     #hud.on { opacity: 1; }
@@ -128,7 +131,7 @@
       color: #6b7472; font-size: 24px; line-height: 1; padding: 0 4px;
     }
     #settings-close:hover { color: var(--accent); }
-    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid rgba(35,43,45,.16); }
+    .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid rgba(35,43,45,.16); }
     .tabs button {
       pointer-events: auto; cursor: pointer; border: 0; background: transparent;
       padding: 8px 2px 10px; font: inherit; font-size: 9px; letter-spacing: .08em;
@@ -160,6 +163,19 @@
     }
     .seed-row button:hover { background: rgba(217,139,66,.3); }
     .settings-foot { margin-top: 14px; font-size: 9px; color: #8a918e; letter-spacing: .06em; line-height: 1.6; }
+
+    /* Landscape nudge shown only on touch devices held in portrait. */
+    #rotate-hint { display: none; position: fixed; inset: 0; z-index: 28; place-items: center;
+      background: rgba(18,27,29,.56); backdrop-filter: blur(3px); }
+    body.portrait-hint #rotate-hint { display: grid; }
+    .rotate-card { width: min(86vw, 320px); padding: 22px; text-align: center;
+      background: rgba(243,241,234,.96); border: 1px solid rgba(35,43,45,.18); }
+    .rotate-icon { font-size: 34px; line-height: 1; color: var(--accent); }
+    .rotate-card b { display: block; margin: 12px 0 6px; font-size: 12px; letter-spacing: .18em; }
+    .rotate-card span { display: block; font-size: 9px; letter-spacing: .08em; color: #6b7472; line-height: 1.6; }
+    .rotate-card button { pointer-events: auto; cursor: pointer; margin-top: 16px; padding: 9px 14px;
+      border: 1px solid rgba(35,43,45,.18); background: rgba(217,139,66,.18);
+      color: var(--ink); font: inherit; font-size: 9px; letter-spacing: .12em; }
 
     /* ---------- Survival HUD, missions and road map ---------- */
     .ui-hidden { display: none !important; }
@@ -423,7 +439,10 @@
     .death-actions button:first-child { background: rgba(217,139,66,.62); }
 
     /* ---------- Touch controls ---------- */
-    #touch { position: fixed; inset: auto 0 0 0; z-index: 10; display: none; padding: 0 18px 22px; justify-content: space-between; }
+    #touch { position: fixed; inset: auto 0 0 0; z-index: 10; display: none; justify-content: space-between;
+      padding: 0 calc(18px + env(safe-area-inset-right, 0px))
+        calc(22px + env(safe-area-inset-bottom, 0px)) calc(18px + env(safe-area-inset-left, 0px)); }
+    body.touch-off #touch, body.touch-off #speed-control-wrap { display: none !important; }
     .tgroup { display: flex; gap: 12px; }
     .tbtn {
       pointer-events: auto; width: 68px; height: 68px; border-radius: 50%;
@@ -442,7 +461,7 @@
       letter-spacing: .06em;
     }
     #speed-control-wrap {
-      position: fixed; left: 50%; bottom: 104px; z-index: 10;
+      position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); z-index: 10;
       transform: translateX(-50%); display: none; align-items: center; gap: 8px;
       padding: 7px 11px; border-radius: 20px; touch-action: none;
       background: rgba(243,241,234,.38); border: 1px solid rgba(35,43,45,.2);
@@ -481,7 +500,9 @@
 
     /* Moto G34-class landscape: ~1600x720. Driven by JS so it can be tested
        with ?compact=1 even from a smaller desktop window. */
-    body.compact-landscape #hud { padding: 9px 11px; }
+    body.compact-landscape #hud { padding:
+      calc(9px + env(safe-area-inset-top, 0px)) calc(11px + env(safe-area-inset-right, 0px))
+      calc(9px + env(safe-area-inset-bottom, 0px)) calc(11px + env(safe-area-inset-left, 0px)); }
     body.compact-landscape .brand { font-size: 11px; letter-spacing: .2em; }
     body.compact-landscape #panel {
       flex-direction: row; flex-wrap: wrap; justify-content: flex-end;
@@ -495,8 +516,10 @@
     body.compact-landscape #speed-num { font-size: 50px; }
     body.compact-landscape .speed small { font-size: 10px; }
     body.compact-landscape .trip { font-size: 9px; line-height: 1.5; }
-    body.compact-landscape #touch { padding: 0 11px 9px; }
-    body.compact-landscape #speed-control-wrap { bottom: 80px; padding: 5px 8px; gap: 6px; }
+    body.compact-landscape #touch { padding: 0
+      calc(11px + env(safe-area-inset-right, 0px)) calc(9px + env(safe-area-inset-bottom, 0px))
+      calc(11px + env(safe-area-inset-left, 0px)); }
+    body.compact-landscape #speed-control-wrap { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); padding: 5px 8px; gap: 6px; }
     body.compact-landscape #speed-control { width: min(34vw, 190px); }
     body.compact-landscape #speed-control-wrap button { font-size: 7px; padding: 4px 6px; }
     body.compact-landscape .tgroup { gap: 8px; }
@@ -505,7 +528,7 @@
     body.compact-landscape .settings-card { max-height: 94vh; padding: 10px 14px 12px; }
     body.compact-landscape .row { padding: 5px 0; }
     body.compact-landscape .settings-foot { margin-top: 8px; }
-    body.compact-landscape .tabs button { font-size: 7px; padding: 5px 1px 7px; }
+    body.compact-landscape .tabs button { font-size: 6px; letter-spacing: .03em; padding: 5px 1px 7px; }
     body.compact-landscape #minimap-wrap { width: 150px; }
     body.compact-landscape #minimap { height: 92px; }
     body.compact-landscape #survival,
@@ -712,6 +735,7 @@
         <button class="tab" data-tab="style">STYLE</button>
         <button class="tab" data-tab="vehicle">VEHICLE</button>
         <button class="tab" data-tab="survival">SURVIVAL</button>
+        <button class="tab" data-tab="device">DEVICE</button>
       </div>
 
       <div class="tabpage active" data-page="world">
@@ -817,6 +841,43 @@
         </div>
         <div class="settings-foot">Survival adds fuel, condition, XP levels and pickups. Traffic can be toggled with <b>L</b>; press <b>K</b> to start a checkpoint race, <b>J</b> for the next mission and <b>H</b> for the map.</div>
       </div>
+
+      <div class="tabpage" data-page="device">
+        <div class="row">
+          <label>touch controls</label>
+          <button data-set="touch" data-dir="0">TOGGLE</button>
+          <span class="val" id="touch-config-val">OFF</span>
+          <button data-set="touch" data-dir="0">TOGGLE</button>
+        </div>
+        <div class="row">
+          <label>graphics</label>
+          <button data-set="quality" data-dir="-1">&#9668;</button>
+          <span class="val" id="quality-config-val">HIGH</span>
+          <button data-set="quality" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>speed step</label>
+          <button data-set="speed-step" data-dir="-1">&#9668;</button>
+          <span class="val" id="speed-step-val">10 KM/H</span>
+          <button data-set="speed-step" data-dir="1">&#9658;</button>
+        </div>
+        <div class="row">
+          <label>compact hud</label>
+          <button data-set="compact" data-dir="0">TOGGLE</button>
+          <span class="val" id="compact-config-val">AUTO</span>
+          <button data-set="compact" data-dir="0">TOGGLE</button>
+        </div>
+        <div class="settings-foot">Touch controls are detected automatically on phones and tablets. LOW graphics disables shadows and bloom for smoother play on devices such as the Moto G34; the compact HUD suits 720p landscape screens.</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="rotate-hint" role="dialog" aria-label="rotate device">
+    <div class="rotate-card">
+      <div class="rotate-icon">&#8635;</div>
+      <b>ROTATE TO LANDSCAPE</b>
+      <span>Wider road, bigger controls and a clearer combat HUD.</span>
+      <button id="rotate-dismiss" type="button">PLAY ANYWAY</button>
     </div>
   </div>
 

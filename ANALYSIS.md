@@ -164,11 +164,12 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 33. Step 6: added a downed state that freezes driving, shows kills/best wave/deaths, clears nearby threats and auto-respawns after five seconds or on demand. Respawn costs 25% of level XP and 35% of reserve ammo and grants two seconds of immunity. Combat level-ups now grant health, armour and ammo with a banner, and the HUD tracks kills, best wave, deaths and XP progress. Toast timing also moved into the frame loop so messages expire outside survival mode.
 34. Step 7: added rotating combat missions (PURGE, HEADSHOT, WAVE, SCAVENGE, PATROL) with a dedicated progress panel, level-scaled XP/ammo/armour rewards and automatic chaining. Waves now require actual raider kills and replace enemies that are outrun. Mission-complete messages are ordered after event toasts so they remain visible.
 35. Step 8: widened the flag-gated combat world to 1200 m of terrain per side with a 900 m roam clamp, longer-distance tree/rock scatter and instanced ruins as landmarks. Combat fog and tree fade now reach farther, and the map stays visible in combat with a zoomed-out view, roam boundary, raider/loot/target markers and collision-free HUD placement on desktop and compact layouts. Normal driving keeps the original 420 m terrain and 260 m roam limits.
+36. Step 9: touch controls now auto-detect coarse pointers with `?mobile=1/0` overrides, safe-area spacing and a dismissible portrait rotate prompt. Added a DEVICE settings tab for touch controls, HIGH/BALANCED/LOW graphics (pixel ratio, shadows and bloom), speed-slider step and AUTO/ON/OFF compact HUD; the renderer bypasses bloom compositing on LOW and `?quality=` presets the level at load.
 
-**Phase 9 — remaining polish**
-36. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-37. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-38. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+**Phase 10 — remaining polish**
+37. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+38. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+39. Remaining settings: view distance, detail level, FPS cap and key remapping.
 
 ## 5. Important constraint
 

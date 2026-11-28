@@ -10,6 +10,24 @@ import * as THREE from 'three';
    stages so the original driving game stays stable: add ?combat=1 to try it. */
 const URL_PARAMS = new URLSearchParams(location.search);
 const COMBAT_ENABLED = URL_PARAMS.get('combat') === '1';
+const TOUCH_MEDIA = window.matchMedia('(hover: none) and (pointer: coarse)');
+
+/* Device preferences. URL overrides keep the layouts testable from a desktop. */
+const QUALITY_LEVELS = [
+  { name: 'HIGH', pixelRatio: 2, shadows: true, bloom: 1 },
+  { name: 'BALANCED', pixelRatio: 1.25, shadows: true, bloom: 0.65 },
+  { name: 'LOW', pixelRatio: 1, shadows: false, bloom: 0 },
+];
+const SPEED_STEPS = [5, 10, 15];
+const COMPACT_MODES = ['AUTO', 'ON', 'OFF'];
+const qualityParam = String(URL_PARAMS.get('quality') || '').toLowerCase();
+let qualityIndex = qualityParam === 'low' ? 2 : qualityParam === 'balanced' ? 1
+  : qualityParam === 'high' ? 0 : TOUCH_MEDIA.matches ? 1 : 0;
+let speedStepIndex = 1;
+let compactMode = URL_PARAMS.get('compact') === '1' ? 1 : URL_PARAMS.get('compact') === '0' ? 2 : 0;
+let touchOverride = URL_PARAMS.get('mobile') === '1' ? true
+  : URL_PARAMS.get('mobile') === '0' ? false : null;
+let rotateHintDismissed = false;
 
 const CFG = {
   step: 2.5,             // distance between road samples (metres)
@@ -424,6 +442,7 @@ const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerH
    unavailable, so the static build still runs without a bundler or local files. */
 let composer = null;
 let bloomPass = null;
+let bloomBase = 0.42;
 (async () => {
   try {
     const [ecMod, rpMod, bloomMod, outMod, smaaMod] = await Promise.all([
@@ -443,6 +462,7 @@ let bloomPass = null;
     composer.addPass(new smaaMod.SMAAPass(window.innerWidth, window.innerHeight));
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(window.innerWidth, window.innerHeight);
+    applyQuality();
   } catch (_) {
     composer = null; // direct rendering remains perfectly usable
   }
@@ -514,6 +534,26 @@ sun.shadow.normalBias = 0.025;
 sun.shadow.radius = 2;
 scene.add(sun);
 scene.add(sun.target);
+
+/* Device quality: pixel ratio, shadows and bloom can be lowered on phones
+   without touching the world seed or gameplay state. */
+function applyQuality() {
+  const q = QUALITY_LEVELS[qualityIndex];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = q.shadows;
+  renderer.shadowMap.needsUpdate = true;
+  sun.castShadow = q.shadows;
+  if (bloomPass) bloomPass.strength = bloomBase * q.bloom;
+  if (composer) {
+    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setSize(window.innerWidth, window.innerHeight);
+  }
+}
+function renderScene() {
+  if (composer && QUALITY_LEVELS[qualityIndex].bloom > 0) composer.render();
+  else renderer.render(scene, camera);
+}
 
 /* ---------- surface textures ----------
    CC0 PBR maps from Poly Haven for asphalt, grass, sand, gravel and rock.
@@ -1211,7 +1251,8 @@ function applyStyle() {
   cloudsMesh.material.opacity = st.night ? 0.24 : st.name === 'DESERT' ? 0.30 : 0.55;
   matStud.emissiveIntensity = st.night ? 2.4 : 0;
   matStreetLamp.emissiveIntensity = st.night ? 2.0 : 0;
-  if (bloomPass) bloomPass.strength = st.night ? 0.78 : 0.42;
+  bloomBase = st.night ? 0.78 : 0.42;
+  applyQuality();
   for (const v of cars) {
     for (const hl of v.userData.headlights) hl.intensity = st.night ? 18 : 0;
     v.userData.lamp.emissiveIntensity = st.night ? 2.2 : 0.45;
@@ -4442,14 +4483,47 @@ document.getElementById('begin').addEventListener('click', () => setRunning(true
 
 /* ---------- settings, share codes and UI ---------- */
 const settings = $('settings');
+function touchActive() {
+  return touchOverride === null ? TOUCH_MEDIA.matches : touchOverride;
+}
 function syncLayout() {
-  const compact = location.search.includes('compact=1') ||
+  const autoCompact = location.search.includes('compact=1') ||
     window.matchMedia('(orientation: landscape) and (max-height: 800px)').matches;
+  const compact = compactMode === 1 ? true : compactMode === 2 ? false : autoCompact;
+  const mobile = touchActive();
   document.body.classList.toggle('compact-landscape', compact);
-  // ?mobile=1 forces the phone control layout in a desktop tab for testing.
-  document.body.classList.toggle('mobile-ui', location.search.includes('mobile=1'));
+  document.body.classList.toggle('mobile-ui', mobile);
+  document.body.classList.toggle('touch-off', !mobile);
+  document.body.classList.toggle('portrait-hint',
+    mobile && window.innerHeight > window.innerWidth && !rotateHintDismissed);
+}
+function setTouchUI(on) {
+  touchOverride = !!on;
+  syncLayout();
+  syncUI();
+  toast(`TOUCH CONTROLS · ${on ? 'ON' : 'OFF'}`);
+}
+function toggleTouchUI() { setTouchUI(!touchActive()); }
+function cycleQuality(dir = 1) {
+  qualityIndex = (qualityIndex + dir + QUALITY_LEVELS.length) % QUALITY_LEVELS.length;
+  applyQuality();
+  syncUI();
+  toast(`GRAPHICS · ${QUALITY_LEVELS[qualityIndex].name}`);
+}
+function cycleSpeedStep(dir = 1) {
+  speedStepIndex = (speedStepIndex + dir + SPEED_STEPS.length) % SPEED_STEPS.length;
+  speedControl.step = String(SPEED_STEPS[speedStepIndex]);
+  syncUI();
+  toast(`SPEED STEP · ${SPEED_STEPS[speedStepIndex]} KM/H`);
+}
+function cycleCompact(dir = 1) {
+  compactMode = (compactMode + dir + COMPACT_MODES.length) % COMPACT_MODES.length;
+  syncLayout();
+  syncUI();
+  toast(`COMPACT HUD · ${COMPACT_MODES[compactMode]}`);
 }
 syncLayout();
+speedControl.step = String(SPEED_STEPS[speedStepIndex]);
 
 function shareCode() {
   const w = WORLDS[worldIndex], r = ROAD_STYLES[roadStyleIndex];
@@ -4484,6 +4558,10 @@ function syncUI() {
   $('sound-config-val').textContent = state.muted ? 'OFF' : 'ON';
   $('race-val').textContent = survival.mission?.kind === 'RACE' ? 'RACE' : 'NEW';
   $('seed-code').value = shareCode();
+  $('touch-config-val').textContent = touchActive() ? 'ON' : 'OFF';
+  $('quality-config-val').textContent = QUALITY_LEVELS[qualityIndex].name;
+  $('speed-step-val').textContent = `${SPEED_STEPS[speedStepIndex]} KM/H`;
+  $('compact-config-val').textContent = COMPACT_MODES[compactMode];
   syncSurvivalUI();
   syncTrafficUI();
   syncCombatUI();
@@ -4683,6 +4761,10 @@ document.querySelectorAll('#settings [data-set]').forEach((btn) => {
       case 'map': toggleMap(); break;
       case 'traffic': setTrafficEnabled(!traffic.enabled); break;
       case 'traffic-density': cycleTrafficDensity(dir); break;
+      case 'touch': toggleTouchUI(); break;
+      case 'quality': cycleQuality(dir); break;
+      case 'speed-step': cycleSpeedStep(dir); break;
+      case 'compact': cycleCompact(dir || 1); break;
     }
   });
 });
@@ -4704,6 +4786,10 @@ $('reverse-btn').addEventListener('click', toggleReverse);
 $('sky-btn').addEventListener('click', toggleSky);
 $('place-btn').addEventListener('click', () => cycleEnvironment(1));
 $('settings-close').addEventListener('click', () => setSettings(false));
+$('rotate-dismiss').addEventListener('click', () => {
+  rotateHintDismissed = true;
+  syncLayout();
+});
 $('seed-generate').addEventListener('click', () => {
   applySeed(randomSeed());
   rebuildWorld();
@@ -5070,8 +5156,7 @@ function frame(now) {
   gearEl.textContent = speedAbs < 0.3 ? 'N' : state.speed < 0 ? 'R' : 'D';
   speedEl.textContent = Math.round(speedAbs * 3.6);
   distEl.textContent = `${(Math.abs(state.s) / 1000).toFixed(2)} km`;
-  if (composer) composer.render();
-  else renderer.render(scene, camera);
+  renderScene();
 }
 requestAnimationFrame(frame);
 
@@ -5079,6 +5164,6 @@ window.addEventListener('resize', () => {
   syncLayout();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer?.setSize(window.innerWidth, window.innerHeight);
+  applyQuality();
 });
+window.addEventListener('orientationchange', syncLayout);

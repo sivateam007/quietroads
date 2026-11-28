@@ -48,13 +48,15 @@ Combat mode also opens a much wider country: you can roam up to 900 m either sid
 use the always-on map to find raiders, loot and the roam boundary, and explore seeded ruins.
 Going down opens a respawn screen: **R**/**Enter** or RESPAWN NOW skips the countdown,
 RESTART RUN or **Backspace** resets the run.
-The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL tabs with traffic density, race controls
-and a shareable world code.
+The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL / DEVICE tabs with traffic density, race
+controls, a shareable world code, touch/compact-HUD overrides, graphics quality and speed-step size.
 A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
 change settings, Back toggles survival, L3 toggles the map and R3 starts a race. The top-right
-panel has buttons for every option. Phones get big pointer-captured steering/pedal buttons plus a
-signed speed slider (negative = reverse), REV, SKY and ENV shortcuts. `?mobile=1` forces that
-layout in a desktop browser for testing; landscape phones and `?compact=1` use the compact HUD.
+panel has buttons for every option. Touch devices get big pointer-captured steering/pedal buttons
+plus a signed speed slider (negative = reverse), REV, SKY and ENV shortcuts. Touch controls are now
+detected automatically; `?mobile=1` forces and `?mobile=0` disables them in a desktop browser.
+Landscape phones and `?compact=1` use the compact HUD, while portrait touch devices get a rotate
+prompt that can be dismissed. `?quality=low|balanced|high` presets pixel ratio, shadows and bloom.
 
 ## How it works
 
@@ -82,9 +84,10 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 | World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming, or 1200 m with a 900 m roam limit in `?combat=1` plus distant trees, rocks and instanced ruins |
 | Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |
 | Share codes | URL hash and settings dialog store location, road, season, vehicle, seed, survival mode and traffic density (`-T0` to `-T3`); old codes without the suffix still load; `GENERATE` makes a fresh landscape |
-| Controls | Keyboard, standard gamepad, and large pointer-captured touch buttons; responsive portrait plus a dedicated Moto G34-class landscape layout (`?compact=1` to test) |
+| Controls | Keyboard, standard gamepad, and large pointer-captured touch buttons; coarse-pointer devices enable touch UI automatically, with `?mobile=1/0` overrides, safe-area spacing, a dismissible portrait rotate prompt and a Moto G34-class landscape layout (`?compact=1` to test) |
+| Device settings | New DEVICE tab toggles touch controls, cycles HIGH/BALANCED/LOW graphics, changes speed-slider step (5/10/15 km/h) and forces AUTO/ON/OFF compact HUD; graphics can also be preset with `?quality=` |
 | Audio | Procedural WebAudio engine, wind and tyre noise, pitched per vehicle — no sound files |
-| Grade | Subtle CSS vignette + film grain, optional bloom, impact flash and camera shake |
+| Grade | Subtle CSS vignette + film grain, quality-scaled bloom, impact flash and camera shake |
 | Assets | 14 CC0 Poly Haven PBR WebP maps + 3 CC0 1k HDRIs (~8.1 MB), 21 original procedural WebP textures (~207 KB), Three.js and optional post-processing addons from CDN |
 
 Chunks behind the car are disposed and chunks ahead are generated, so the world is endless

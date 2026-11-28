@@ -2,9 +2,10 @@
 
 An original, lightweight **open-world driving** browser game inspired by the *feel* of Slow Roads:
 procedural winding road, rolling hills, pine trees, fog, cinematic cameras, fifteen detailed vehicles,
-AI traffic, checkpoint races, optional survival missions and a live road map. Geometry, worlds and
-vehicles are generated in code by the scripts in `tools/`; surface PBR maps and HDRI lighting are CC0
-assets from Poly Haven. Nothing is copied from Slow Roads or any other game.
+AI traffic, checkpoint races, optional survival missions, a live road map and a local profile with
+daily goals, streaks and achievements. Geometry, worlds and vehicles are generated in code by the
+scripts in `tools/`; surface PBR maps and HDRI lighting are CC0 assets from Poly Haven. Nothing is
+copied from Slow Roads or any other game.
 
 ## Run locally
 
@@ -48,8 +49,10 @@ Combat mode also opens a much wider country: you can roam up to 900 m either sid
 use the always-on map to find raiders, loot and the roam boundary, and explore seeded ruins.
 Going down opens a respawn screen: **R**/**Enter** or RESPAWN NOW skips the countdown,
 RESTART RUN or **Backspace** resets the run.
-The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL / DEVICE tabs with traffic density, race
-controls, a shareable world code, touch/compact-HUD overrides, graphics quality and speed-step size.
+The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL / DEVICE / PROFILE tabs with traffic
+density, race controls, a shareable world code, touch/compact-HUD overrides, graphics quality,
+speed-step size, lifetime stats and achievements. A DAILY RUN panel shows the rotating goal and
+current streak while driving.
 A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
 change settings, Back toggles survival, L3 toggles the map and R3 starts a race. The top-right
 panel has buttons for every option. Touch devices get big pointer-captured steering/pedal buttons
@@ -86,6 +89,8 @@ prompt that can be dismissed. `?quality=low|balanced|high` presets pixel ratio, 
 | Share codes | URL hash and settings dialog store location, road, season, vehicle, seed, survival mode and traffic density (`-T0` to `-T3`); old codes without the suffix still load; `GENERATE` makes a fresh landscape |
 | Controls | Keyboard, standard gamepad, and large pointer-captured touch buttons; coarse-pointer devices enable touch UI automatically, with `?mobile=1/0` overrides, safe-area spacing, a dismissible portrait rotate prompt and a Moto G34-class landscape layout (`?compact=1` to test) |
 | Device settings | New DEVICE tab toggles touch controls, cycles HIGH/BALANCED/LOW graphics, changes speed-slider step (5/10/15 km/h) and forces AUTO/ON/OFF compact HUD; graphics can also be preset with `?quality=` |
+| Daily goals | One UTC-day challenge rotates between distance, off-road, mission, race, target and wave goals; the compact HUD panel tracks progress and grants a one-time XP reward when cleared |
+| Profile | Local-only storage records distance, drive time, top speed, lifetime XP, best level, missions, races, kills, waves, deaths, day streak and eight unlockable achievements; no account, server or analytics |
 | Audio | Procedural WebAudio engine, wind and tyre noise, pitched per vehicle — no sound files |
 | Grade | Subtle CSS vignette + film grain, quality-scaled bloom, impact flash and camera shake |
 | Assets | 14 CC0 Poly Haven PBR WebP maps + 3 CC0 1k HDRIs (~8.1 MB), 21 original procedural WebP textures (~207 KB), Three.js and optional post-processing addons from CDN |
@@ -125,7 +130,8 @@ This is an original prototype, not a clone of Slow Roads. It now has CC0 PBR sur
 reflections, atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen detailed vehicles
 with interiors and headlights, four locations, four road styles, shareable seeded codes, autodrive
 modes, survival resources, AI traffic, checkpoint races, a live road map with traffic, gamepad/touch
-controls, procedural audio, night lighting and a cinematic grade with optional bloom. The flag-gated
+controls, procedural audio, night lighting, a local profile with daily goals and achievements, and a
+cinematic grade with optional bloom. The flag-gated
 combat layer can now fire PISTOL / SMG / RIFLE rounds at the world, traffic, roadside practice
 dummies and hostile raiders that chase, take cover and shoot back with hit zones, damage numbers,
 knockdowns and tiered loot, while a wider open country with ruins, escalating waves, combat missions,

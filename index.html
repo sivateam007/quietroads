@@ -131,7 +131,7 @@
       color: #6b7472; font-size: 24px; line-height: 1; padding: 0 4px;
     }
     #settings-close:hover { color: var(--accent); }
-    .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid rgba(35,43,45,.16); }
+    .tabs { display: grid; grid-template-columns: repeat(6, 1fr); border-bottom: 1px solid rgba(35,43,45,.16); }
     .tabs button {
       pointer-events: auto; cursor: pointer; border: 0; background: transparent;
       padding: 8px 2px 10px; font: inherit; font-size: 9px; letter-spacing: .08em;
@@ -163,6 +163,21 @@
     }
     .seed-row button:hover { background: rgba(217,139,66,.3); }
     .settings-foot { margin-top: 14px; font-size: 9px; color: #8a918e; letter-spacing: .06em; line-height: 1.6; }
+    .profile-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .profile-grid div {
+      padding: 7px 8px; background: rgba(255,255,255,.42);
+      border: 1px solid rgba(35,43,45,.10);
+    }
+    .profile-grid span { display: block; font-size: 7px; letter-spacing: .14em; color: #8a918e; }
+    .profile-grid b { display: block; margin-top: 3px; font-size: 13px; letter-spacing: .08em; }
+    .achievement-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 10px; }
+    .achievement {
+      padding: 6px 7px; opacity: .48; border: 1px solid rgba(35,43,45,.10);
+      background: rgba(255,255,255,.30);
+    }
+    .achievement.unlocked { opacity: 1; border-color: rgba(217,139,66,.55); background: rgba(217,139,66,.14); }
+    .achievement b { display: block; font-size: 8px; letter-spacing: .10em; }
+    .achievement span { display: block; margin-top: 2px; font-size: 7px; letter-spacing: .06em; color: #6b7472; }
 
     /* Landscape nudge shown only on touch devices held in portrait. */
     #rotate-hint { display: none; position: fixed; inset: 0; z-index: 28; place-items: center;
@@ -231,6 +246,24 @@
       font-size: 8px; letter-spacing: .14em; color: #6b7472;
       border-top: 1px solid rgba(35,43,45,.10);
     }
+    #daily-panel {
+      display: none; position: fixed; right: clamp(14px, 2.4vw, 30px);
+      top: clamp(58px, 8vh, 92px); z-index: 9; width: 190px; padding: 9px 11px;
+      pointer-events: none; background: rgba(243,241,234,.58); color: var(--ink);
+      border: 1px solid rgba(35,43,45,.15); backdrop-filter: blur(4px);
+    }
+    body.running #daily-panel { display: block; }
+    .daily-head {
+      display: flex; justify-content: space-between; font-size: 8px;
+      letter-spacing: .16em; color: #6b7472; margin-bottom: 6px;
+    }
+    .daily-head span:last-child { color: var(--accent); font-weight: 700; }
+    #daily-kind { font-size: 10px; font-weight: 700; letter-spacing: .12em; }
+    #daily-text { font-size: 10px; line-height: 1.35; margin: 3px 0 6px; }
+    #daily-track { height: 4px; background: rgba(35,43,45,.14); overflow: hidden; }
+    #daily-bar { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    #daily-progress { font-size: 8px; letter-spacing: .10em; margin-top: 4px; color: #4f5a58; }
+    #daily-reward { font-size: 8px; letter-spacing: .12em; margin-top: 2px; color: var(--accent); }
     #toast {
       position: fixed; left: 50%; top: 12%; transform: translateX(-50%);
       z-index: 12; pointer-events: none; opacity: 0; transition: opacity .25s;
@@ -528,9 +561,15 @@
     body.compact-landscape .settings-card { max-height: 94vh; padding: 10px 14px 12px; }
     body.compact-landscape .row { padding: 5px 0; }
     body.compact-landscape .settings-foot { margin-top: 8px; }
-    body.compact-landscape .tabs button { font-size: 6px; letter-spacing: .03em; padding: 5px 1px 7px; }
+    body.compact-landscape .tabs button { font-size: 5.5px; letter-spacing: .02em; padding: 5px 1px 7px; }
     body.compact-landscape #minimap-wrap { width: 150px; }
     body.compact-landscape #minimap { height: 92px; }
+    body.compact-landscape #daily-panel { top: 64px; width: 150px; padding: 6px 8px; }
+    body.compact-landscape .daily-head { font-size: 7px; margin-bottom: 4px; }
+    body.compact-landscape #daily-kind { font-size: 8px; }
+    body.compact-landscape #daily-text { font-size: 8px; margin: 2px 0 4px; }
+    body.compact-landscape #daily-progress,
+    body.compact-landscape #daily-reward { font-size: 7px; }
     body.compact-landscape #survival,
     body.compact-landscape #mission { width: 150px; padding: 6px 8px; }
     body.compact-landscape .surv-head { font-size: 7px; margin-bottom: 4px; }
@@ -678,6 +717,14 @@
     <div id="mission-extra"></div>
     <div id="mission-reward">+80 XP</div>
   </div>
+  <div id="daily-panel">
+    <div class="daily-head"><span>DAILY RUN</span><span id="daily-streak">DAY 1</span></div>
+    <div id="daily-kind">LONG DRIVE</div>
+    <div id="daily-text">Drive 5 km.</div>
+    <div id="daily-track"><i id="daily-bar"></i></div>
+    <div id="daily-progress">0 / 5000</div>
+    <div id="daily-reward">+120 XP</div>
+  </div>
   <div id="toast"></div>
   <div id="impact"></div>
   <div id="crosshair"></div>
@@ -736,6 +783,7 @@
         <button class="tab" data-tab="vehicle">VEHICLE</button>
         <button class="tab" data-tab="survival">SURVIVAL</button>
         <button class="tab" data-tab="device">DEVICE</button>
+        <button class="tab" data-tab="profile">PROFILE</button>
       </div>
 
       <div class="tabpage active" data-page="world">
@@ -868,6 +916,25 @@
           <button data-set="compact" data-dir="0">TOGGLE</button>
         </div>
         <div class="settings-foot">Touch controls are detected automatically on phones and tablets. LOW graphics disables shadows and bloom for smoother play on devices such as the Moto G34; the compact HUD suits 720p landscape screens.</div>
+      </div>
+
+      <div class="tabpage" data-page="profile">
+        <div class="profile-grid">
+          <div><span>distance</span><b id="profile-distance">0.00 km</b></div>
+          <div><span>time driven</span><b id="profile-time">0 min</b></div>
+          <div><span>top speed</span><b id="profile-speed">0 km/h</b></div>
+          <div><span>lifetime xp</span><b id="profile-xp">0</b></div>
+          <div><span>best level</span><b id="profile-level">1</b></div>
+          <div><span>missions</span><b id="profile-missions">0</b></div>
+          <div><span>races won</span><b id="profile-races">0</b></div>
+          <div><span>targets downed</span><b id="profile-kills">0</b></div>
+          <div><span>waves cleared</span><b id="profile-waves">0</b></div>
+          <div><span>deaths</span><b id="profile-deaths">0</b></div>
+          <div><span>day streak</span><b id="profile-streak">0</b></div>
+          <div><span>today</span><b id="profile-daily">—</b></div>
+        </div>
+        <div id="profile-achievements" class="achievement-list"></div>
+        <div class="settings-foot">Daily goals rotate at UTC midnight and reset each day. Progress is stored only in this browser, with no account, server or analytics.</div>
       </div>
     </div>
   </div>

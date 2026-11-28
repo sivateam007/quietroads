@@ -2246,6 +2246,212 @@ function toast(message) {
   toastEl.classList.add('show');
   toastTimer = 2.4;
 }
+
+/* ---------- local profile, daily goals and achievements ----------
+   Everything is stored in this browser only; the static site needs no server. */
+const PROFILE_KEY = 'quietroads.profile.v1';
+const DAY_MS = 86400000;
+const DAILY_GOALS = [
+  { id: 'distance', kind: 'LONG DRIVE', metric: 'distance', target: 5000, xp: 120, text: 'Drive 5 km.' },
+  { id: 'offroad', kind: 'OFF ROAD', metric: 'offroad', target: 1000, xp: 100, text: 'Roam 1 km off-road.' },
+  { id: 'missions', kind: 'COURIER', metric: 'missions', target: 2, xp: 150, text: 'Complete 2 missions.' },
+  { id: 'races', kind: 'RACE DAY', metric: 'races', target: 1, xp: 140, text: 'Win a checkpoint race.' },
+  { id: 'kills', kind: 'PURGE', metric: 'kills', target: 12, xp: 220, text: 'Down 12 targets in combat mode.' },
+  { id: 'waves', kind: 'HOLD THE LINE', metric: 'waves', target: 2, xp: 240, text: 'Clear 2 raider waves in combat mode.' },
+];
+const ACHIEVEMENTS = [
+  { id: 'first-drive', label: 'FIRST MILE', detail: 'Drive 1 km', xp: 60, test: p => p.totalDistance >= 1000 },
+  { id: 'long-haul', label: 'LONG HAULER', detail: 'Drive 25 km', xp: 180, test: p => p.totalDistance >= 25000 },
+  { id: 'missions-5', label: 'ROAD RUNNER', detail: 'Clear 5 missions', xp: 120, test: p => p.totalMissions >= 5 },
+  { id: 'race-1', label: 'CHECKPOINT', detail: 'Win a race', xp: 140, test: p => p.totalRaces >= 1 },
+  { id: 'kills-25', label: 'CLEAN SHOT', detail: 'Down 25 targets', xp: 160, test: p => p.totalKills >= 25 },
+  { id: 'waves-5', label: 'WAVE SURVIVOR', detail: 'Clear 5 waves', xp: 250, test: p => p.totalWaves >= 5 },
+  { id: 'level-5', label: 'VETERAN', detail: 'Reach level 5', xp: 200, test: p => p.bestLevel >= 5 },
+  { id: 'streak-3', label: 'REGULAR', detail: '3-day streak', xp: 200, test: p => p.streak >= 3 },
+];
+function freshProfile() {
+  return {
+    version: 1, totalDistance: 0, totalDriveTime: 0, bestSpeed: 0,
+    totalXp: 0, bestLevel: 1, totalMissions: 0, totalRaces: 0,
+    totalKills: 0, totalWaves: 0, totalDeaths: 0,
+    streak: 0, lastPlayedKey: '', dayKey: '', achievements: {},
+    daily: { distance: 0, offroad: 0, missions: 0, races: 0, kills: 0, waves: 0, claimed: false },
+  };
+}
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (!raw) return freshProfile();
+    const saved = JSON.parse(raw);
+    const base = freshProfile();
+    const merged = {
+      ...base, ...saved,
+      achievements: { ...base.achievements, ...(saved.achievements || {}) },
+      daily: { ...base.daily, ...(saved.daily || {}) },
+    };
+    return merged.version === 1 ? merged : base;
+  } catch (_) { return freshProfile(); }
+}
+const profile = loadProfile();
+let profileDirty = false;
+let profileSaveClock = 0;
+let profileUiClock = 0;
+let sessionCounted = false;
+function dayKey() { return new Date().toISOString().slice(0, 10); }
+function currentDailyGoal() {
+  const key = dayKey();
+  let hash = 7;
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  return DAILY_GOALS[hash % DAILY_GOALS.length];
+}
+function ensureDaily() {
+  const key = dayKey();
+  if (profile.dayKey === key) return;
+  profile.dayKey = key;
+  profile.daily = freshProfile().daily;
+  markProfile();
+}
+function markProfile() { profileDirty = true; }
+function flushProfile() {
+  if (!profileDirty) return;
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch (_) { /* private browsing */ }
+  profileDirty = false;
+}
+function recordSession() {
+  ensureDaily();
+  if (sessionCounted) return;
+  sessionCounted = true;
+  const key = dayKey();
+  if (profile.lastPlayedKey !== key) {
+    const gap = profile.lastPlayedKey
+      ? Math.round((Date.parse(key) - Date.parse(profile.lastPlayedKey)) / DAY_MS) : 0;
+    profile.streak = gap === 1 ? profile.streak + 1 : 1;
+    profile.lastPlayedKey = key;
+    markProfile();
+    if (profile.streak > 1) toast(`WELCOME BACK · ${profile.streak}-DAY STREAK`);
+    else toast('DAILY RUN READY');
+    checkAchievements();
+  }
+  syncProfileUI();
+  updateDailyUI();
+}
+function recordProfileXp(amount) {
+  profile.totalXp += amount;
+  checkAchievements();
+  markProfile();
+}
+function checkAchievements() {
+  let unlocked = false;
+  for (const a of ACHIEVEMENTS) {
+    if (!profile.achievements[a.id] && a.test(profile)) {
+      profile.achievements[a.id] = Date.now();
+      profile.totalXp += a.xp;
+      unlocked = true;
+      toast(`ACHIEVEMENT · ${a.label} · +${a.xp} XP`);
+    }
+  }
+  if (unlocked) { markProfile(); syncProfileUI(); }
+}
+function dailyProgress(goal) { return clamp(profile.daily[goal.metric] || 0, 0, goal.target); }
+function updateDailyUI() {
+  const goal = currentDailyGoal();
+  const value = dailyProgress(goal);
+  const kind = $('daily-kind');
+  if (!kind) return;
+  kind.textContent = goal.kind;
+  $('daily-text').textContent = goal.text;
+  $('daily-progress').textContent = `${Math.floor(value)} / ${goal.target}`;
+  $('daily-bar').style.width = `${value / goal.target * 100}%`;
+  $('daily-reward').textContent = profile.daily.claimed ? 'CLAIMED' : `+${goal.xp} XP`;
+  $('daily-streak').textContent = `DAY ${Math.max(1, profile.streak)}`;
+}
+function syncProfileUI() {
+  const set = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+  set('profile-distance', `${(profile.totalDistance / 1000).toFixed(2)} km`);
+  set('profile-time', `${Math.floor(profile.totalDriveTime / 60)} min`);
+  set('profile-speed', `${Math.round(profile.bestSpeed)} km/h`);
+  set('profile-xp', String(profile.totalXp));
+  set('profile-level', String(profile.bestLevel));
+  set('profile-missions', String(profile.totalMissions));
+  set('profile-races', String(profile.totalRaces));
+  set('profile-kills', String(profile.totalKills));
+  set('profile-waves', String(profile.totalWaves));
+  set('profile-deaths', String(profile.totalDeaths));
+  set('profile-streak', String(profile.streak));
+  const goal = currentDailyGoal();
+  set('profile-daily', `${goal.kind} · ${Math.floor(dailyProgress(goal))}/${goal.target}${profile.daily.claimed ? ' · DONE' : ''}`);
+  const list = $('profile-achievements');
+  if (list) {
+    list.replaceChildren(...ACHIEVEMENTS.map((a) => {
+      const el = document.createElement('div');
+      el.className = `achievement${profile.achievements[a.id] ? ' unlocked' : ''}`;
+      el.innerHTML = `<b>${a.label}</b><span>${a.detail} · ${a.xp} XP</span>`;
+      return el;
+    }));
+  }
+}
+function claimDaily() {
+  ensureDaily();
+  const goal = currentDailyGoal();
+  if (profile.daily.claimed || profile.daily[goal.metric] < goal.target) return false;
+  profile.daily.claimed = true;
+  recordProfileXp(goal.xp);
+  if (survival.active || combat.enabled) applySurvivalXp(goal.xp);
+  toast(`DAILY COMPLETE · +${goal.xp} XP`);
+  syncProfileUI();
+  updateDailyUI();
+  markProfile();
+  return true;
+}
+function trackDriving(dt) {
+  if (!state.running || (combat.enabled && combat.dead)) return;
+  const moved = Math.abs(state.speed) * dt;
+  if (moved <= 0) return;
+  ensureDaily();
+  profile.totalDistance += moved;
+  profile.totalDriveTime += dt;
+  profile.daily.distance += moved;
+  if (state.offroad) profile.daily.offroad += moved;
+  profile.bestSpeed = Math.max(profile.bestSpeed, Math.abs(state.speed) * 3.6);
+  markProfile();
+  claimDaily();
+}
+function trackKill() {
+  ensureDaily();
+  profile.totalKills++;
+  profile.daily.kills++;
+  markProfile();
+  claimDaily();
+  syncProfileUI();
+}
+function trackMission(kind) {
+  ensureDaily();
+  profile.totalMissions++;
+  profile.daily.missions++;
+  if (kind === 'RACE') { profile.totalRaces++; profile.daily.races++; }
+  markProfile();
+  claimDaily();
+  syncProfileUI();
+}
+function trackWave() {
+  ensureDaily();
+  profile.totalWaves++;
+  profile.daily.waves++;
+  markProfile();
+  claimDaily();
+  syncProfileUI();
+}
+function trackDeath() {
+  profile.totalDeaths++;
+  markProfile();
+  syncProfileUI();
+}
+function updateProfileClocks(dt) {
+  profileSaveClock += dt;
+  profileUiClock += dt;
+  if (profileSaveClock > 5) { flushProfile(); profileSaveClock = 0; }
+  if (profileUiClock > 0.5) { syncProfileUI(); updateDailyUI(); profileUiClock = 0; }
+}
 function xpNeeded(level) { return 120 + level * 80; }
 
 function combatLevelUp(level) {
@@ -2267,7 +2473,7 @@ function combatLevelUp(level) {
     combat.levelBannerTimer = setTimeout(() => banner.classList.remove('show'), 2500);
   }
 }
-function addXp(amount) {
+function applySurvivalXp(amount) {
   survival.xp += amount;
   while (survival.xp >= xpNeeded(survival.level)) {
     survival.xp -= xpNeeded(survival.level);
@@ -2275,10 +2481,17 @@ function addXp(amount) {
     survival.maxFuel = 100 + (survival.level - 1) * 8;
     survival.fuel = survival.maxFuel;
     survival.condition = Math.min(100, survival.condition + 28);
+    profile.bestLevel = Math.max(profile.bestLevel, survival.level);
+    markProfile();
     if (combat.enabled) combatLevelUp(survival.level);
     else toast(`LEVEL ${survival.level} · FULL SERVICE`);
   }
   if (combat.enabled) syncCombatUI();
+  checkAchievements();
+}
+function addXp(amount) {
+  applySurvivalXp(amount);
+  recordProfileXp(amount);
 }
 
 /* ---------- combat foundation (HUD, health, weapons, reload) ---------- */
@@ -2369,6 +2582,7 @@ function completeCombatMission() {
   combat.missionCooldown = 3.5;
   updateCombatMissionUI();
   addXp(m.xp);
+  trackMission('COMBAT');
   if (m.ammo) addAmmo(-1, m.ammo);
   if (m.armour) addArmour(m.armour);
   toast(`MISSION COMPLETE · +${m.xp} XP`);
@@ -2538,6 +2752,7 @@ function onCombatDeath() {
   if (combat.dead) return;
   combat.dead = true;
   combat.deaths++;
+  trackDeath();
   combat.deathTimer = 5;
   combat.bestWave = Math.max(combat.bestWave, combat.wave);
   combat.firing = false;
@@ -3263,6 +3478,7 @@ function hitDummy(d, dealt, zone, point) {
     d.dead = true;
     d.fall = 0;
     combat.kills++;
+    trackKill();
     spawnLoot(d);
     addXp(18);
     toast('TARGET DOWN · SUPPLIES DROPPED');
@@ -3280,6 +3496,7 @@ function hitEnemy(e, dealt, zone, point) {
     e.fall = 0;
     e.burst = 0;
     combat.kills++;
+    trackKill();
     if (e.wave) combat.waveKills++;
     spawnLoot(e);
     addXp(32);
@@ -3524,6 +3741,7 @@ function finishWave() {
   combat.waveTimer = 6 + Math.min(4, combat.wave * 0.4);
   const bonus = 25 + combat.wave * 15;
   addXp(bonus);
+  trackWave();
   const h = headingAt(state.s) + state.yaw;
   const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
   const pos = car.position.clone().addScaledVector(forward, 8.5);
@@ -3645,6 +3863,7 @@ function completeMission() {
   const reward = Math.round(m.xp + speedBonus + cleanBonus);
   clearRace();
   addXp(reward);
+  trackMission(m.kind);
   survival.fuel = Math.min(survival.maxFuel, survival.fuel + 22);
   survival.condition = Math.min(100, survival.condition + 12);
   toast(`MISSION COMPLETE · +${reward} XP`);
@@ -4474,8 +4693,13 @@ function toggleMute() {
 }
 
 function setRunning(on) {
+  const wasRunning = state.running;
   state.running = on;
-  if (on) initAudio();
+  if (on) {
+    initAudio();
+    if (!wasRunning) recordSession();
+  }
+  document.body.classList.toggle('running', on);
   overlay.classList.toggle('hidden', on);
   hud.classList.toggle('on', on);
 }
@@ -4565,6 +4789,8 @@ function syncUI() {
   syncSurvivalUI();
   syncTrafficUI();
   syncCombatUI();
+  syncProfileUI();
+  updateDailyUI();
 }
 function parseCode(code) {
   const m = /^QR-([A-Z])(\d+)-([A-Z])(\d+)-S(\d+)-V(\d+)-([0-9a-f]{8})(?:-M([01]))?(?:-T([0-3]))?$/i.exec(String(code || '').trim());
@@ -5108,6 +5334,13 @@ restart();
 setVehicle(state.vehicle);
 if (initial?.mode) setSurvival(true);
 syncHash();
+ensureDaily();
+syncProfileUI();
+updateDailyUI();
+window.addEventListener('pagehide', () => flushProfile());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushProfile();
+});
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
@@ -5120,11 +5353,13 @@ function frame(now) {
     toastTimer -= dt;
     if (toastTimer <= 0) toastEl.classList.remove('show');
   }
+  updateProfileClocks(dt);
   if (state.running) {
     if (combat.enabled && combat.dead) {
       updateCombatDeath(dt);
     } else {
       updateCar(dt);
+      trackDriving(dt);
       updateSurvival(dt);
       updateCombat(dt);
       updateTraffic(dt);

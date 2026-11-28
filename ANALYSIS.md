@@ -155,13 +155,14 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 26. Loaded three CC0 1k HDRIs (day, sunset, dusk) into PMREM so vehicle paint, glass and chrome reflect a real outdoor environment, with the generated sky/ground environment kept as a fallback.
 27. Added `tools/fetch_cc0_assets.py` and `assets/cc0/SOURCES.md` so every external asset is reproducible and credited.
 
-**Phase 8 — combat MVP, step 1 (done)**
-28. Added a flag-gated (`?combat=1`) combat foundation: health/armour state, three weapon definitions, HUD with ammo/reserve/reload status, weapon slots, auto-fire toggle, damage-direction flash, reset hooks and keyboard/click controls. Nothing fires or spawns yet.
+**Phase 8 — combat MVP (in progress)**
+28. Step 1: added a flag-gated (`?combat=1`) combat foundation: health/armour state, three weapon definitions, HUD with ammo/reserve/reload status, weapon slots, auto-fire toggle, damage-direction flash, reset hooks and keyboard/click controls.
+29. Step 2: weapons now fire with per-weapon damage/rpm/spread/reload, camera raycast hit detection, pooled tracers/muzzle flashes/sparks/shell casings, recoil shake, procedural gunshot audio, reload loop and auto-fire target lock on nearby traffic vehicles.
 
 **Phase 9 — remaining polish**
-29. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-30. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-31. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+30. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+31. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+32. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
 
 ## 5. Important constraint
 

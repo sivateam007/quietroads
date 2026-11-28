@@ -288,6 +288,36 @@
       padding: 5px;
     }
     #auto-fire-btn.on { background: rgba(217,139,66,.6); }
+    .combat-actions { display: flex; gap: 4px; margin-top: 6px; }
+    .combat-actions button {
+      pointer-events: auto; cursor: pointer; flex: 1;
+      border: 1px solid rgba(243,241,234,.22); background: rgba(255,255,255,.06);
+      color: #f3f1ea; font: inherit; font-size: 8px; letter-spacing: .12em;
+      padding: 6px 2px;
+    }
+    .combat-actions button:active { background: rgba(217,139,66,.65); }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; width: 16px; height: 16px;
+      margin: -8px 0 0 -8px; z-index: 10; pointer-events: none; display: none;
+    }
+    body.combat-on #crosshair { display: block; }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(243,241,234,.75);
+      box-shadow: 0 0 4px rgba(0,0,0,.6);
+    }
+    #crosshair::before { left: 7px; top: 0; width: 2px; height: 16px; }
+    #crosshair::after { left: 0; top: 7px; width: 16px; height: 2px; }
+    #target-marker {
+      position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+      z-index: 10; display: none; pointer-events: none;
+      border: 1px solid #ffcf70; border-radius: 50%;
+      box-shadow: 0 0 8px rgba(255,180,70,.8);
+    }
+    #target-marker.active { display: block; }
+    #target-marker::after {
+      content: ''; position: absolute; left: 9px; top: 9px;
+      width: 2px; height: 2px; background: #ffcf70;
+    }
     #damage-dir {
       position: fixed; left: 50%; top: 56%; transform: translateX(-50%);
       z-index: 11; pointer-events: none; opacity: 0; transition: opacity .2s;
@@ -404,6 +434,8 @@
     body.compact-landscape #ammo-val { font-size: 18px; }
     body.compact-landscape .combat-slots button { font-size: 6px; padding: 3px 1px; }
     body.compact-landscape #auto-fire-btn { font-size: 7px; padding: 4px; }
+    body.compact-landscape .combat-actions button { font-size: 7px; padding: 4px 1px; }
+    body.compact-landscape #crosshair { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
     body.compact-landscape #damage-dir { top: 50%; font-size: 8px; }
   </style>
   <script type="importmap">
@@ -482,6 +514,10 @@
       <button type="button" data-weapon="2">3 · RIFLE</button>
     </div>
     <button id="auto-fire-btn" type="button">AUTO FIRE · OFF</button>
+    <div class="combat-actions">
+      <button id="combat-fire-btn" type="button">FIRE</button>
+      <button id="combat-reload-btn" type="button">RELOAD</button>
+    </div>
   </div>
 
   <div id="mission" class="ui-hidden">
@@ -493,6 +529,8 @@
   </div>
   <div id="toast"></div>
   <div id="impact"></div>
+  <div id="crosshair"></div>
+  <div id="target-marker"></div>
   <div id="damage-dir"></div>
 
   <div id="touch">

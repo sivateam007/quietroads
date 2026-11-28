@@ -2023,9 +2023,9 @@ const state = {
 /* Weapon definitions are shared by the HUD and the firing system added in the
    next stage. Nothing spawns or fires yet — this stage is the foundation. */
 const WEAPONS = [
-  { name: 'PISTOL', mag: 12, reserve: 72, damage: 24, rpm: 360, reload: 1.4, range: 120, auto: false },
-  { name: 'SMG', mag: 30, reserve: 180, damage: 16, rpm: 720, reload: 1.9, range: 95, auto: true },
-  { name: 'RIFLE', mag: 24, reserve: 144, damage: 32, rpm: 480, reload: 2.2, range: 190, auto: true },
+  { name: 'PISTOL', mag: 12, reserve: 72, damage: 24, rpm: 360, reload: 1.4, range: 120, spread: 0.020, auto: false },
+  { name: 'SMG', mag: 30, reserve: 180, damage: 16, rpm: 720, reload: 1.9, range: 95, spread: 0.040, auto: true },
+  { name: 'RIFLE', mag: 24, reserve: 144, damage: 32, rpm: 480, reload: 2.2, range: 190, spread: 0.012, auto: true },
 ];
 const combat = {
   enabled: COMBAT_ENABLED,
@@ -2034,9 +2034,9 @@ const combat = {
   weapon: 0,
   ammo: WEAPONS.map((w) => w.mag),
   reserve: WEAPONS.map((w) => w.reserve),
-  reloading: false, reloadTimer: 0,
-  autoFire: false, kills: 0,
-  damageDir: '', damageTimer: 0,
+  reloading: false, reloadTimer: 0, fireCooldown: 0,
+  autoFire: false, firing: false, aiming: false, kills: 0,
+  target: null, damageDir: '', damageTimer: 0,
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2215,19 +2215,393 @@ function resetCombat() {
   WEAPONS.forEach((w, i) => { combat.ammo[i] = w.mag; combat.reserve[i] = w.reserve; });
   combat.reloading = false;
   combat.reloadTimer = 0;
+  combat.fireCooldown = 0;
   combat.autoFire = false;
+  combat.firing = false;
+  combat.aiming = false;
+  combat.target = null;
   combat.kills = 0;
   combat.damageTimer = 0;
+  clearCombatFx();
   $('damage-dir').classList.remove('show');
+  $('target-marker').classList.remove('active');
   syncCombatUI();
+}
+
+/* ---------- weapon effects and firing ---------- */
+const combatRaycaster = new THREE.Raycaster();
+combatRaycaster.camera = camera;
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const combatFx = { ready: false, group: null, tracers: [], sparks: [], shells: [], flashes: [] };
+
+function ensureCombatFx() {
+  if (combatFx.ready) return;
+  const group = new THREE.Group();
+  group.userData.combatFx = true;
+  scene.add(group);
+  combatFx.group = group;
+
+  for (let i = 0; i < 24; i++) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color: 0xffd08a, transparent: true, opacity: 0.9,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    line.visible = false;
+    group.add(line);
+    combatFx.tracers.push({ line, life: 0, maxLife: 0.09 });
+  }
+
+  const sparkGeo = new THREE.SphereGeometry(0.055, 6, 5);
+  for (let i = 0; i < 48; i++) {
+    const mesh = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({
+      color: 0xffc46a, transparent: true, opacity: 0.95,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    mesh.visible = false;
+    group.add(mesh);
+    combatFx.sparks.push({ mesh, life: 0, maxLife: 0.4, vel: new THREE.Vector3() });
+  }
+
+  const shellGeo = new THREE.BoxGeometry(0.035, 0.035, 0.09);
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.35, metalness: 0.8 });
+  for (let i = 0; i < 24; i++) {
+    const mesh = new THREE.Mesh(shellGeo, shellMat);
+    mesh.visible = false;
+    group.add(mesh);
+    combatFx.shells.push({ mesh, life: 0, maxLife: 0.8, vel: new THREE.Vector3(), spin: new THREE.Vector3() });
+  }
+
+  const flashGeo = new THREE.SphereGeometry(0.22, 8, 6);
+  for (let i = 0; i < 12; i++) {
+    const mesh = new THREE.Mesh(flashGeo, new THREE.MeshBasicMaterial({
+      color: 0xffe4a3, transparent: true, opacity: 1,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    mesh.visible = false;
+    group.add(mesh);
+    combatFx.flashes.push({ mesh, life: 0, maxLife: 0.06 });
+  }
+  combatFx.ready = true;
+}
+
+function takeFx(pool) { return pool.find((p) => p.life <= 0) || pool[0]; }
+
+function spawnTracer(from, to) {
+  ensureCombatFx();
+  const fx = takeFx(combatFx.tracers);
+  const pos = fx.line.geometry.attributes.position;
+  pos.setXYZ(0, from.x, from.y, from.z);
+  pos.setXYZ(1, to.x, to.y, to.z);
+  pos.needsUpdate = true;
+  fx.line.geometry.computeBoundingSphere();
+  fx.line.material.opacity = 0.9;
+  fx.line.visible = true;
+  fx.life = fx.maxLife;
+}
+
+function spawnMuzzleFlash(pos) {
+  ensureCombatFx();
+  const fx = takeFx(combatFx.flashes);
+  fx.mesh.position.copy(pos);
+  fx.mesh.scale.setScalar(0.8 + Math.random() * 0.6);
+  fx.mesh.material.opacity = 1;
+  fx.mesh.visible = true;
+  fx.life = fx.maxLife;
+}
+
+function spawnSparks(point, count = 6) {
+  ensureCombatFx();
+  for (let i = 0; i < count; i++) {
+    const fx = takeFx(combatFx.sparks);
+    fx.mesh.position.copy(point);
+    fx.mesh.material.opacity = 0.95;
+    fx.mesh.scale.setScalar(0.7 + Math.random() * 0.8);
+    fx.mesh.visible = true;
+    fx.life = fx.maxLife;
+    fx.vel.set(
+      (Math.random() - 0.5) * 5,
+      Math.random() * 3.2,
+      (Math.random() - 0.5) * 5
+    );
+  }
+}
+
+function spawnShell(pos, dir, heavy = false) {
+  ensureCombatFx();
+  const fx = takeFx(combatFx.shells);
+  const right = new THREE.Vector3().crossVectors(dir, WORLD_UP).normalize();
+  if (right.lengthSq() < 0.001) right.set(1, 0, 0);
+  fx.mesh.position.copy(pos).addScaledVector(right, (Math.random() - 0.5) * 0.22);
+  fx.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+  fx.mesh.visible = true;
+  fx.mesh.scale.setScalar(heavy ? 1.25 : 1);
+  fx.life = fx.maxLife;
+  fx.vel.copy(right).multiplyScalar((Math.random() < 0.5 ? -1 : 1) * (1.4 + Math.random() * 1.6))
+    .addScaledVector(dir, -0.6);
+  fx.vel.y = 1.8 + Math.random() * 1.4;
+  fx.spin.set(Math.random() * 14 + 4, Math.random() * 14 + 4, Math.random() * 14 + 4);
+}
+
+function clearCombatFx() {
+  if (!combatFx.ready) return;
+  for (const pool of [combatFx.tracers, combatFx.sparks, combatFx.shells, combatFx.flashes]) {
+    for (const fx of pool) { fx.life = 0; fx.mesh ? (fx.mesh.visible = false) : (fx.line.visible = false); }
+  }
+}
+
+function updateCombatFx(dt) {
+  if (!combatFx.ready) return;
+  for (const fx of combatFx.tracers) {
+    if (fx.life <= 0) continue;
+    fx.life -= dt;
+    fx.line.material.opacity = 0.9 * clamp(fx.life / fx.maxLife, 0, 1);
+    if (fx.life <= 0) fx.line.visible = false;
+  }
+  for (const fx of combatFx.sparks) {
+    if (fx.life <= 0) continue;
+    fx.life -= dt;
+    fx.vel.y -= 9.5 * dt;
+    fx.mesh.position.addScaledVector(fx.vel, dt);
+    fx.mesh.material.opacity = 0.95 * clamp(fx.life / fx.maxLife, 0, 1);
+    fx.mesh.scale.setScalar(0.35 + 0.65 * clamp(fx.life / fx.maxLife, 0, 1));
+    if (fx.life <= 0) fx.mesh.visible = false;
+  }
+  for (const fx of combatFx.shells) {
+    if (fx.life <= 0) continue;
+    fx.life -= dt;
+    fx.vel.y -= 11 * dt;
+    fx.mesh.position.addScaledVector(fx.vel, dt);
+    fx.mesh.rotation.x += fx.spin.x * dt;
+    fx.mesh.rotation.y += fx.spin.y * dt;
+    fx.mesh.rotation.z += fx.spin.z * dt;
+    if (fx.mesh.position.y < 0.06) {
+      fx.mesh.position.y = 0.06;
+      fx.vel.y = Math.abs(fx.vel.y) * 0.28;
+      fx.vel.x *= 0.72; fx.vel.z *= 0.72;
+    }
+    if (fx.life <= 0) fx.mesh.visible = false;
+  }
+  for (const fx of combatFx.flashes) {
+    if (fx.life <= 0) continue;
+    fx.life -= dt;
+    fx.mesh.scale.multiplyScalar(1 + dt * 4);
+    fx.mesh.material.opacity = clamp(fx.life / fx.maxLife, 0, 1);
+    if (fx.life <= 0) fx.mesh.visible = false;
+  }
+}
+
+function isIgnoredCombatObject(obj) {
+  let o = obj;
+  while (o) {
+    if (cars.includes(o) || o === sky || o === cloudsMesh || o === moon || o === sun || o === beacon) return true;
+    if (o.isSprite) return true;
+    if (o.userData?.combatFx) return true;
+    o = o.parent;
+  }
+  return false;
+}
+function isDescendant(obj, ancestor) {
+  let o = obj;
+  while (o) { if (o === ancestor) return true; o = o.parent; }
+  return false;
+}
+function combatRaycast(origin, dir, far, allow = null) {
+  combatRaycaster.near = 0.15;
+  combatRaycaster.far = far;
+  combatRaycaster.set(origin, dir);
+  const hits = combatRaycaster.intersectObjects(scene.children, true);
+  for (const hit of hits) {
+    if (allow && isDescendant(hit.object, allow)) return hit;
+    if (!isIgnoredCombatObject(hit.object)) return hit;
+  }
+  return null;
+}
+
+function muzzlePosition() {
+  const spec = car.userData.spec;
+  const h = headingAt(state.s) + state.yaw;
+  const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+  const right = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
+  const nose = Math.abs(spec.nose ?? spec.length * 0.5) + 0.28;
+  const side = spec.kind === 'bike' ? 0 : spec.width * 0.32;
+  return car.position.clone()
+    .addScaledVector(forward, nose)
+    .addScaledVector(right, side)
+    .add(new THREE.Vector3(0, spec.kind === 'bike' ? 1.25 : spec.roofY * 0.72, 0));
+}
+
+function targetPoint(t) {
+  const p = new THREE.Vector3();
+  t.object.getWorldPosition(p);
+  const aimY = t.object.userData.combatAimY ?? (t.object.userData.length > 5 ? 1.55 : 1.05);
+  p.y += aimY;
+  return p;
+}
+function combatTargets() {
+  const out = [];
+  if (traffic.enabled) {
+    for (const v of traffic.vehicles) {
+      if (v.mesh.userData.combatTarget) out.push(v.mesh.userData.combatTarget);
+    }
+  }
+  return out;
+}
+function nearestCombatTarget() {
+  const range = WEAPONS[combat.weapon].range;
+  const from = muzzlePosition();
+  const h = headingAt(state.s) + state.yaw;
+  const facing = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+  let best = null;
+  for (const t of combatTargets()) {
+    const p = targetPoint(t);
+    const delta = p.clone().sub(from);
+    const dist = delta.length();
+    if (dist < 4 || dist > range) continue;
+    const dir = delta.clone().normalize();
+    if (dir.dot(facing) < 0.05) continue;
+    const hit = combatRaycast(from, dir, Math.max(0.5, dist - 0.6), t.object);
+    if (hit && !isDescendant(hit.object, t.object)) continue;
+    if (!best || dist < best.dist) best = { ...t, dist };
+  }
+  return best;
+}
+
+function applySpread(dir, spread) {
+  if (spread <= 0) return dir;
+  const right = new THREE.Vector3().crossVectors(dir, WORLD_UP).normalize();
+  if (right.lengthSq() < 0.001) right.set(1, 0, 0);
+  const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+  dir.addScaledVector(right, (Math.random() - 0.5) * spread)
+    .addScaledVector(up, (Math.random() - 0.5) * spread)
+    .normalize();
+  return dir;
+}
+
+function applyCombatHit(hit, damage, point) {
+  let o = hit.object;
+  while (o) {
+    const t = o.userData?.combatTarget;
+    if (t) {
+      if (t.type === 'traffic') {
+        t.ref.combatHp = Math.max(0, (t.ref.combatHp ?? 100) - damage);
+        if (t.ref.combatHp <= 0 && !t.ref.combatWrecked) {
+          t.ref.combatWrecked = true;
+          toast('TRAFFIC DISABLED');
+        }
+      }
+      if (typeof o.userData.combatDamage === 'function') o.userData.combatDamage(damage, point);
+      return true;
+    }
+    o = o.parent;
+  }
+  return false;
+}
+
+function playGunshot(name) {
+  if (!audio || state.muted) return;
+  const ctx = audio.ctx;
+  const now = ctx.currentTime;
+  if (!audio.shotBuf) {
+    const len = Math.floor(ctx.sampleRate * 0.09);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    audio.shotBuf = buf;
+  }
+  const loud = name === 'RIFLE' ? 0.17 : name === 'SMG' ? 0.10 : 0.13;
+  const osc = ctx.createOscillator();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(name === 'RIFLE' ? 185 : 150, now);
+  osc.frequency.exponentialRampToValueAtTime(52, now + 0.07);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(loud, now);
+  og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+  osc.connect(og); og.connect(audio.master);
+  osc.start(now); osc.stop(now + 0.10);
+
+  const noise = ctx.createBufferSource();
+  noise.buffer = audio.shotBuf;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'highpass'; filter.frequency.value = 700;
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(loud * 0.85, now);
+  ng.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  noise.connect(filter); filter.connect(ng); ng.connect(audio.master);
+  noise.start(now); noise.stop(now + 0.09);
+}
+
+function fireWeapon(target = null) {
+  if (!combat.enabled || combat.reloading || combat.fireCooldown > 0) return false;
+  const w = WEAPONS[combat.weapon];
+  if (combat.ammo[combat.weapon] <= 0) { startReload(); return false; }
+
+  combat.ammo[combat.weapon]--;
+  combat.fireCooldown = 60 / w.rpm;
+  const muzzle = muzzlePosition();
+  const dir = new THREE.Vector3();
+  let hit = null;
+  if (target) {
+    dir.copy(targetPoint(target)).sub(muzzle).normalize();
+    applySpread(dir, w.spread * (combat.aiming ? 0.45 : 1));
+    hit = combatRaycast(muzzle, dir, w.range, target.object);
+  } else {
+    camera.getWorldDirection(dir);
+    applySpread(dir, w.spread * (combat.aiming ? 0.40 : 1));
+    hit = combatRaycast(camera.position, dir, w.range);
+  }
+  const end = hit
+    ? hit.point.clone()
+    : dir.clone().multiplyScalar(w.range).add(target ? muzzle : camera.position);
+
+  spawnTracer(muzzle, end);
+  spawnMuzzleFlash(muzzle);
+  spawnShell(muzzle, dir, w.name === 'RIFLE');
+  if (hit) {
+    spawnSparks(hit.point, w.name === 'RIFLE' ? 10 : 6);
+    applyCombatHit(hit, w.damage, hit.point);
+  }
+  playGunshot(w.name);
+  state.shake = Math.min(1, state.shake + (w.name === 'RIFLE' ? 0.12 : w.name === 'SMG' ? 0.055 : 0.075));
+  if (combat.ammo[combat.weapon] === 0) startReload();
+  syncCombatUI();
+  return true;
+}
+
+function updateTargetMarker() {
+  const marker = $('target-marker');
+  if (!combat.enabled || !combat.target) { marker.classList.remove('active'); return; }
+  const p = targetPoint(combat.target).project(camera);
+  if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) {
+    marker.classList.remove('active');
+    return;
+  }
+  marker.style.left = `${(p.x * 0.5 + 0.5) * window.innerWidth}px`;
+  marker.style.top = `${(-p.y * 0.5 + 0.5) * window.innerHeight}px`;
+  marker.classList.add('active');
 }
 
 function updateCombat(dt) {
   if (!combat.enabled) return;
+  combat.fireCooldown = Math.max(0, combat.fireCooldown - dt);
   if (combat.reloading) {
     combat.reloadTimer -= dt;
     if (combat.reloadTimer <= 0) finishReload();
   }
+
+  if (combat.autoFire) {
+    combat.target = nearestCombatTarget();
+    if (combat.target) fireWeapon(combat.target);
+  } else if (combat.firing || combat.aiming) {
+    combat.target = nearestCombatTarget();
+    if (combat.firing) fireWeapon(null);
+  } else {
+    combat.target = null;
+  }
+
+  updateTargetMarker();
+  updateCombatFx(dt);
   if (combat.damageTimer > 0) {
     combat.damageTimer -= dt;
     if (combat.damageTimer <= 0) {
@@ -2814,6 +3188,7 @@ function spawnTraffic() {
   const mesh = makeTrafficMesh(kind, color);
   scene.add(mesh);
   const v = { mesh, kind, s, t, dir, speed, cooldown: 0 };
+  mesh.userData.combatTarget = { type: 'traffic', object: mesh, ref: v };
   placeTrafficEntity(v, 0, false);
   traffic.vehicles.push(v);
   return true;
@@ -3252,6 +3627,39 @@ document.querySelectorAll('#combat-hud [data-weapon]').forEach((btn) => {
   btn.addEventListener('click', () => selectWeapon(Number(btn.dataset.weapon)));
 });
 $('auto-fire-btn').addEventListener('click', toggleAutoFire);
+$('combat-reload-btn').addEventListener('click', startReload);
+
+const fireBtn = $('combat-fire-btn');
+const releaseFire = (e) => {
+  e.preventDefault();
+  combat.firing = false;
+  fireBtn.classList.remove('active');
+  try {
+    if (fireBtn.hasPointerCapture?.(e.pointerId)) fireBtn.releasePointerCapture(e.pointerId);
+  } catch (_) { /* pointer already gone */ }
+};
+fireBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (!combat.enabled) return;
+  try { fireBtn.setPointerCapture?.(e.pointerId); } catch (_) { /* fine without capture */ }
+  combat.firing = true;
+  fireBtn.classList.add('active');
+  if (!state.running) setRunning(true);
+});
+fireBtn.addEventListener('pointerup', releaseFire);
+fireBtn.addEventListener('pointercancel', releaseFire);
+fireBtn.addEventListener('lostpointercapture', releaseFire);
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (!combat.enabled || !state.running) return;
+  if (e.button === 0) combat.firing = true;
+  if (e.button === 2) combat.aiming = true;
+});
+window.addEventListener('pointerup', (e) => {
+  if (e.button === 0) combat.firing = false;
+  if (e.button === 2) combat.aiming = false;
+});
+window.addEventListener('contextmenu', (e) => { if (combat.enabled) e.preventDefault(); });
 
 document.querySelectorAll('#panel button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -3361,6 +3769,7 @@ window.addEventListener('keydown', (e) => {
   if (combat.enabled && k === '2') selectWeapon(1);
   if (combat.enabled && k === '3') selectWeapon(2);
   if (combat.enabled && k === 'y') toggleAutoFire();
+  if (combat.enabled && k === ' ') combat.firing = true;
   if (k === 't' || k === 'f4') setSettings(settings.classList.contains('hidden'));
   if (k === 'm') toggleMute();
   if (k === 'p') setSurvival(!survival.active);
@@ -3372,7 +3781,11 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'r') restart();
   if (k === 'backspace') restart();
 });
-window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  keys[k] = false;
+  if (k === ' ') combat.firing = false;
+});
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 /* Pointer capture keeps touch controls alive when a thumb slides off a button. */

@@ -2,5 +2,5 @@ services:
   - type: web
     name: quiet-roads
     runtime: static
-    buildCommand: echo "no build required — plain HTML + ES modules"
+    buildCommand: echo skip
     staticPublishPath: .

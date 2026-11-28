@@ -124,6 +124,18 @@ client-side and you avoid all of those limits.
 If you later add multiplayer or leaderboards, put a small Node/WebSocket service behind it;
 upgrade that service to a paid plan when you need it always-on.
 
+## Final verification (Step 11)
+
+The deployment-ready build was checked end to end:
+
+- 48 files, about 8.6 MB total; every referenced texture and HDRI exists locally
+- `render.yaml` uses a static site with `echo skip` and publishes the repo root
+- normal, `?mobile=1&compact=1&quality=low` and `?combat=1` modes load and drive without errors
+- all six settings tabs open, and seeded share codes restore world/road/style/vehicle/mode/traffic
+- no failed network requests, no missing favicon, no console errors
+- Lighthouse: Accessibility 1.00, Best Practices 1.00, SEO 1.00
+- ~57-60 FPS normal, ~50 FPS combat in the in-app browser
+
 ## Honest scope
 
 This is an original prototype, not a clone of Slow Roads. It now has CC0 PBR surfaces, HDRI

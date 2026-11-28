@@ -2,8 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#cfe0e4" />
+  <meta name="description" content="Quiet Roads is an original endless-driving and open-country survival shooter with procedural worlds, fifteen vehicles, traffic, races, combat missions and local daily goals." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23cfe0e4'/%3E%3Cpath d='M26 56 L31 8 h2 l5 48z' fill='%23232b2d'/%3E%3Cpath d='M32 14v8m0 8v8m0 8v8' stroke='%23f3f1ea' stroke-width='2'/%3E%3C/svg%3E" />
   <title>Quiet Roads — endless driving</title>
   <style>
     :root {
@@ -11,6 +13,7 @@
       --paper: #f3f1ea;
       --muted: #6b7472;
       --accent: #d98b42;
+      --accent-dark: #96521f;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -108,7 +111,7 @@
       font: inherit; font-size: 14px; letter-spacing: .22em; text-transform: uppercase;
       transition: background .2s, transform .2s;
     }
-    button.begin:hover { background: var(--accent); transform: translateY(-2px); }
+    button.begin:hover { background: var(--accent-dark); transform: translateY(-2px); }
     .foot { margin-top: 22px; font-size: 10px; color: #8a918e; letter-spacing: .05em; line-height: 1.6; }
 
     /* ---------- Configuration dialog (world / style / vehicle) ---------- */

@@ -689,6 +689,33 @@ const geoLampPole = new THREE.BoxGeometry(0.13, 5.4, 0.13);
 const geoLampArm = new THREE.BoxGeometry(1.10, 0.11, 0.13);
 const geoStreetLamp = new THREE.BoxGeometry(0.72, 0.13, 0.30);
 
+/* Original low-poly practice targets for the combat layer. Shared across all
+   chunks, so no geometry is disposed when a chunk scrolls away. */
+const dummyGeo = {
+  base: new THREE.CylinderGeometry(0.42, 0.52, 0.10, 12),
+  legs: new THREE.BoxGeometry(0.42, 0.82, 0.28),
+  body: new THREE.BoxGeometry(0.58, 0.86, 0.32),
+  arm: new THREE.BoxGeometry(0.16, 0.78, 0.18),
+  head: new THREE.SphereGeometry(0.23, 12, 9),
+  ring: new THREE.TorusGeometry(0.34, 0.045, 6, 16),
+  loot: new THREE.BoxGeometry(0.46, 0.46, 0.46),
+};
+const dummyMat = {
+  base: new THREE.MeshStandardMaterial({ color: 0x30383b, roughness: 0.85 }),
+  legs: new THREE.MeshStandardMaterial({ color: 0x39474b, roughness: 0.8 }),
+  body: new THREE.MeshStandardMaterial({ color: 0xd98b42, roughness: 0.72 }),
+  arm: new THREE.MeshStandardMaterial({ color: 0xb96f34, roughness: 0.75 }),
+  head: new THREE.MeshStandardMaterial({ color: 0xf1e9d8, roughness: 0.65 }),
+  ring: new THREE.MeshStandardMaterial({ color: 0xd94f3d, emissive: 0x6a1209, emissiveIntensity: 0.5, roughness: 0.6, side: THREE.DoubleSide }),
+  loot: [
+    new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xd98b42, emissiveIntensity: 0.7, roughness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: 0xd8674f, emissive: 0x7a1e12, emissiveIntensity: 0.6, roughness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: 0x6fa8bd, emissive: 0x1c5064, emissiveIntensity: 0.6, roughness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: 0xa98bd8, emissive: 0x4b2e7a, emissiveIntensity: 0.6, roughness: 0.4 }),
+  ],
+};
+const LOOT_KINDS = ['AMMO', 'HEALTH', 'ARMOUR', 'XP'];
+
 let LAYERS = [];
 function updateLayers() {
   LAYERS = [CFG.halfWidth, CFG.halfWidth + 3, CFG.halfWidth + 12, CFG.halfWidth + 38,
@@ -1046,16 +1073,20 @@ function buildChunk(index) {
   nightLights.visible = STYLES[styleIndex].night;
   group.add(nightLights);
 
+  if (combat.enabled) buildCombatDummies(group, index, start, rand);
+
   scene.add(group);
-  return { group, owned, nightLights };
+  return { group, owned, nightLights, index };
 }
 
 const chunks = new Map();
 const SHARED_GEO = new Set([
   geoPine, geoBroad, geoGrassCard, geoBushCard, geoRock, geoPost,
   geoRailPost, geoRailBeam, geoStud, geoLampPole, geoLampArm, geoStreetLamp,
+  ...Object.values(dummyGeo),
 ]);
 function disposeChunk(chunk) {
+  removeChunkDummies(chunk.index);
   scene.remove(chunk.group);
   chunk.group.traverse((o) => {
     if (o.isMesh && o.geometry && !SHARED_GEO.has(o.geometry)) o.geometry.dispose();
@@ -2037,6 +2068,7 @@ const combat = {
   reloading: false, reloadTimer: 0, fireCooldown: 0,
   autoFire: false, firing: false, aiming: false, kills: 0,
   target: null, damageDir: '', damageTimer: 0,
+  dummies: [], loot: [],
 };
 if (combat.enabled) document.body.classList.add('combat-on');
 
@@ -2223,9 +2255,148 @@ function resetCombat() {
   combat.kills = 0;
   combat.damageTimer = 0;
   clearCombatFx();
+  clearCombatLoot();
+  resetDummies();
   $('damage-dir').classList.remove('show');
   $('target-marker').classList.remove('active');
+  $('damage-numbers').replaceChildren();
+  $('hit-marker').classList.remove('show');
   syncCombatUI();
+}
+
+/* ---------- roadside practice dummies and loot ----------
+   Dummies are seeded per chunk, so they regenerate as chunks scroll in and
+   disappear with them. Each zone mesh carries its own hit multiplier. */
+const DUMMY_HP = 100;
+function buildCombatDummies(group, index, start, rand) {
+  for (let i = 0; i < 3; i++) {
+    const s = start + 55 + i * 68 + rand() * 18;
+    const side = rand() < 0.5 ? -1 : 1;
+    const offset = CFG.halfWidth + 6.5 + rand() * 7;
+    const p = sidePoint(s, side, offset);
+    p.y = groundY(p.x, p.z, p.y, offset);
+    const n = normalAt(s);
+    const toRoad = new THREE.Vector3(-n.x * side, 0, -n.z * side).normalize();
+
+    const target = new THREE.Group();
+    target.position.set(p.x, p.y, p.z);
+    target.rotation.y = Math.atan2(-toRoad.x, -toRoad.z);
+    target.userData.combatAimY = 1.12;
+
+    const base = new THREE.Mesh(dummyGeo.base, dummyMat.base);
+    base.position.y = 0.05;
+    target.add(base);
+
+    const legs = new THREE.Mesh(dummyGeo.legs, dummyMat.legs);
+    legs.position.y = 0.48;
+    legs.userData.combatZone = 'legs';
+    legs.castShadow = true;
+    target.add(legs);
+
+    const body = new THREE.Mesh(dummyGeo.body, dummyMat.body);
+    body.position.y = 1.08;
+    body.userData.combatZone = 'body';
+    body.castShadow = true;
+    target.add(body);
+
+    for (const sideX of [-1, 1]) {
+      const arm = new THREE.Mesh(dummyGeo.arm, dummyMat.arm);
+      arm.position.set(sideX * 0.42, 1.08, 0);
+      arm.rotation.z = sideX * 0.16;
+      arm.userData.combatZone = 'body';
+      target.add(arm);
+    }
+
+    const head = new THREE.Mesh(dummyGeo.head, dummyMat.head);
+    head.position.y = 1.78;
+    head.userData.combatZone = 'head';
+    head.castShadow = true;
+    target.add(head);
+
+    const ring = new THREE.Mesh(dummyGeo.ring, dummyMat.ring);
+    ring.position.set(0, 1.12, -0.19);
+    ring.userData.combatZone = 'body';
+    target.add(ring);
+
+    const record = {
+      mesh: target, chunk: index, hp: DUMMY_HP, dead: false, fall: 0,
+      baseY: p.y, s, t: side * offset, index: i, loot: null,
+    };
+    target.userData.combatTarget = { type: 'dummy', object: target, ref: record };
+    combat.dummies.push(record);
+    group.add(target);
+  }
+}
+
+function removeLoot(loot) {
+  scene.remove(loot.mesh);
+  const i = combat.loot.indexOf(loot);
+  if (i >= 0) combat.loot.splice(i, 1);
+  if (loot.dummy?.loot === loot) loot.dummy.loot = null;
+}
+function clearCombatLoot() {
+  for (const loot of [...combat.loot]) removeLoot(loot);
+}
+function removeChunkDummies(index) {
+  for (let i = combat.dummies.length - 1; i >= 0; i--) {
+    const d = combat.dummies[i];
+    if (d.chunk !== index) continue;
+    if (d.loot) removeLoot(d.loot);
+    combat.dummies.splice(i, 1);
+  }
+}
+function resetDummies() {
+  for (const d of combat.dummies) {
+    if (d.loot) removeLoot(d.loot);
+    d.hp = DUMMY_HP;
+    d.dead = false;
+    d.fall = 0;
+    d.mesh.rotation.x = 0;
+    d.mesh.position.y = d.baseY;
+  }
+}
+
+function spawnLoot(d) {
+  if (!combat.enabled || d.loot) return;
+  const kind = LOOT_KINDS[d.index % LOOT_KINDS.length];
+  const slot = LOOT_KINDS.indexOf(kind);
+  const mesh = new THREE.Mesh(dummyGeo.loot, dummyMat.loot[slot]);
+  mesh.position.copy(d.mesh.position);
+  mesh.position.y += 0.45;
+  mesh.userData.combatFx = true;
+  scene.add(mesh);
+  const loot = { mesh, kind, baseY: mesh.position.y, life: 30, clock: 0, chunk: d.chunk, dummy: d };
+  combat.loot.push(loot);
+  d.loot = loot;
+}
+function collectLoot(loot) {
+  if (loot.kind === 'AMMO') addAmmo(-1, 45);
+  else if (loot.kind === 'HEALTH') healPlayer(30);
+  else if (loot.kind === 'ARMOUR') addArmour(32);
+  else addXp(45);
+  toast(`LOOT · ${loot.kind}`);
+}
+function updateCombatLoot(dt) {
+  for (let i = combat.loot.length - 1; i >= 0; i--) {
+    const loot = combat.loot[i];
+    loot.life -= dt;
+    loot.clock += dt;
+    loot.mesh.rotation.y += dt * 2.2;
+    loot.mesh.rotation.x += dt * 0.7;
+    loot.mesh.position.y = loot.baseY + Math.sin(loot.clock * 3.2) * 0.10;
+    const collected = car.position.distanceTo(loot.mesh.position) < 5.5;
+    if (collected) collectLoot(loot);
+    if (collected || loot.life <= 0) removeLoot(loot);
+  }
+}
+function updateDummies(dt) {
+  for (const d of combat.dummies) {
+    if (!d.mesh.parent || !d.dead || d.fall >= 1) continue;
+    d.fall = Math.min(1, d.fall + dt * 2.4);
+    const eased = 1 - Math.pow(1 - d.fall, 3);
+    d.mesh.rotation.x = -Math.PI * 0.48 * eased;
+    d.mesh.position.y = d.baseY - 0.06 * eased;
+  }
 }
 
 /* ---------- weapon effects and firing ---------- */
@@ -2446,6 +2617,11 @@ function combatTargets() {
       if (v.mesh.userData.combatTarget) out.push(v.mesh.userData.combatTarget);
     }
   }
+  for (const d of combat.dummies) {
+    if (!d.dead && d.mesh.parent && d.mesh.userData.combatTarget) {
+      out.push(d.mesh.userData.combatTarget);
+    }
+  }
   return out;
 }
 function nearestCombatTarget() {
@@ -2480,18 +2656,24 @@ function applySpread(dir, spread) {
 }
 
 function applyCombatHit(hit, damage, point) {
+  const zone = hit.object.userData?.combatZone || 'body';
+  const multiplier = zone === 'head' ? 2.0 : zone === 'legs' ? 0.65 : 1.0;
+  const dealt = damage * multiplier;
   let o = hit.object;
   while (o) {
     const t = o.userData?.combatTarget;
     if (t) {
-      if (t.type === 'traffic') {
-        t.ref.combatHp = Math.max(0, (t.ref.combatHp ?? 100) - damage);
+      if (t.type === 'dummy') hitDummy(t.ref, dealt, zone, point);
+      else if (t.type === 'traffic') {
+        t.ref.combatHp = Math.max(0, (t.ref.combatHp ?? 100) - dealt);
+        showDamageNumber(point, dealt, zone);
         if (t.ref.combatHp <= 0 && !t.ref.combatWrecked) {
           t.ref.combatWrecked = true;
           toast('TRAFFIC DISABLED');
         }
       }
-      if (typeof o.userData.combatDamage === 'function') o.userData.combatDamage(damage, point);
+      showHitMarker(zone, dealt);
+      if (typeof o.userData.combatDamage === 'function') o.userData.combatDamage(dealt, point, zone);
       return true;
     }
     o = o.parent;
@@ -2530,6 +2712,65 @@ function playGunshot(name) {
   ng.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
   noise.connect(filter); filter.connect(ng); ng.connect(audio.master);
   noise.start(now); noise.stop(now + 0.09);
+}
+
+function worldToScreen(point) {
+  const p = point.clone().project(camera);
+  if (p.z > 1 || Math.abs(p.x) > 1.2 || Math.abs(p.y) > 1.2) return null;
+  return {
+    x: (p.x * 0.5 + 0.5) * window.innerWidth,
+    y: (-p.y * 0.5 + 0.5) * window.innerHeight,
+  };
+}
+function showDamageNumber(point, amount, zone) {
+  if (!combat.enabled) return;
+  const at = worldToScreen(point);
+  if (!at) return;
+  const el = document.createElement('div');
+  el.className = `damage-number ${zone}`;
+  el.textContent = `-${Math.round(amount)}`;
+  el.style.left = `${at.x + (Math.random() - 0.5) * 22}px`;
+  el.style.top = `${at.y + (Math.random() - 0.5) * 14}px`;
+  $('damage-numbers').appendChild(el);
+  setTimeout(() => el.remove(), 900);
+}
+function playHitSound(zone) {
+  if (!audio || state.muted) return;
+  const ctx = audio.ctx;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(zone === 'head' ? 1250 : 880, now);
+  osc.frequency.exponentialRampToValueAtTime(zone === 'head' ? 700 : 520, now + 0.06);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.10, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+  osc.connect(gain); gain.connect(audio.master);
+  osc.start(now); osc.stop(now + 0.10);
+}
+function showHitMarker(zone, amount) {
+  if (!combat.enabled) return;
+  const el = $('hit-marker');
+  const critical = zone === 'head' || amount >= 45;
+  el.textContent = critical ? 'CRITICAL' : 'HIT';
+  el.classList.toggle('critical', critical);
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+  playHitSound(zone);
+}
+function hitDummy(d, dealt, zone, point) {
+  if (d.dead) return;
+  showDamageNumber(point, dealt, zone);
+  d.hp = Math.max(0, d.hp - dealt);
+  if (d.hp <= 0) {
+    d.dead = true;
+    d.fall = 0;
+    combat.kills++;
+    spawnLoot(d);
+    addXp(18);
+    toast('TARGET DOWN · SUPPLIES DROPPED');
+  }
 }
 
 function fireWeapon(target = null) {
@@ -2601,6 +2842,8 @@ function updateCombat(dt) {
   }
 
   updateTargetMarker();
+  updateDummies(dt);
+  updateCombatLoot(dt);
   updateCombatFx(dt);
   if (combat.damageTimer > 0) {
     combat.damageTimer -= dt;

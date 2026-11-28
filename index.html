@@ -318,6 +318,35 @@
       content: ''; position: absolute; left: 9px; top: 9px;
       width: 2px; height: 2px; background: #ffcf70;
     }
+    #damage-numbers { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+    .damage-number {
+      position: absolute; transform: translate(-50%, -50%);
+      font-size: 15px; font-weight: 700; letter-spacing: .04em;
+      color: #fff3d6; text-shadow: 0 2px 6px rgba(0,0,0,.8);
+      animation: damage-float .85s ease-out forwards;
+    }
+    .damage-number.head { color: #ffd166; font-size: 19px; }
+    .damage-number.legs { color: #c7d3d0; font-size: 13px; }
+    @keyframes damage-float {
+      0% { opacity: 0; transform: translate(-50%, -30%) scale(.7); }
+      20% { opacity: 1; transform: translate(-50%, -60%) scale(1.1); }
+      100% { opacity: 0; transform: translate(-50%, -150%) scale(1); }
+    }
+    #hit-marker {
+      position: fixed; left: 50%; top: 50%; z-index: 11;
+      transform: translate(-50%, -50%); pointer-events: none;
+      opacity: 0; font-size: 10px; font-weight: 700; letter-spacing: .18em;
+      color: #ffd166; text-shadow: 0 0 8px rgba(0,0,0,.8);
+    }
+    #hit-marker.show { animation: hit-pop .28s ease-out; }
+    #hit-marker.critical { color: #ff8f5e; }
+    @keyframes hit-pop {
+      0% { opacity: 0; transform: translate(-50%, -30%) scale(.6); }
+      30% { opacity: 1; transform: translate(-50%, -70%) scale(1.15); }
+      100% { opacity: 0; transform: translate(-50%, -110%) scale(1); }
+    }
+    body.compact-landscape .damage-number { font-size: 12px; }
+    body.compact-landscape .damage-number.head { font-size: 15px; }
     #damage-dir {
       position: fixed; left: 50%; top: 56%; transform: translateX(-50%);
       z-index: 11; pointer-events: none; opacity: 0; transition: opacity .2s;
@@ -531,6 +560,8 @@
   <div id="impact"></div>
   <div id="crosshair"></div>
   <div id="target-marker"></div>
+  <div id="damage-numbers"></div>
+  <div id="hit-marker"></div>
   <div id="damage-dir"></div>
 
   <div id="touch">

@@ -66,7 +66,8 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 | Traffic | Original cars, bikes, vans, trucks and autos with four densities (OFF / LIGHT / BUSY / RUSH), lane following, wheel spin and collision damage feedback |
 | Racing | Checkpoint gates, a rival car, timed gate runs, chase missions, clean-driving goals and XP rewards |
 | Survival | Toggleable fuel and vehicle-condition drain, off-road wear, traffic impacts, roadside fuel/repair/supply pickups, repeating missions, XP and levelling with a full-service bonus |
-| Combat shooting | `?combat=1` adds health/armour bars, three firing weapons, ammo/reserve counters, reload timers, spread/recoil, tracers, muzzle flashes, sparks, shell casings, procedural gunshots and auto-fire target lock; enemies arrive in the next step |
+| Combat shooting | `?combat=1` adds three firing weapons, ammo/reserve counters, reload timers, spread/recoil, tracers, muzzle flashes, sparks, shell casings, procedural gunshots and auto-fire target lock |
+| Practice targets | Seeded roadside dummies with head/body/leg hitboxes, damage numbers, hit markers, critical hits, knockdown animation and ammo/health/armour/XP loot drops; hostile enemies arrive in the next step |
 | Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button |
 | World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming |
 | Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |
@@ -112,7 +113,8 @@ reflections, atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen 
 with interiors and headlights, four locations, four road styles, shareable seeded codes, autodrive
 modes, survival resources, AI traffic, checkpoint races, a live road map with traffic, gamepad/touch
 controls, procedural audio, night lighting and a cinematic grade with optional bloom. The flag-gated
-combat layer can now fire PISTOL / SMG / RIFLE rounds at the world and traffic with full effects.
+combat layer can now fire PISTOL / SMG / RIFLE rounds at the world, traffic and roadside practice
+dummies with hit zones, damage numbers, knockdowns and loot.
 A fully polished commercial driving game would still need:
 
 - sculpted vehicle bodies and formally licensed vehicle designs

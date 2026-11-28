@@ -158,11 +158,12 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 **Phase 8 — combat MVP (in progress)**
 28. Step 1: added a flag-gated (`?combat=1`) combat foundation: health/armour state, three weapon definitions, HUD with ammo/reserve/reload status, weapon slots, auto-fire toggle, damage-direction flash, reset hooks and keyboard/click controls.
 29. Step 2: weapons now fire with per-weapon damage/rpm/spread/reload, camera raycast hit detection, pooled tracers/muzzle flashes/sparks/shell casings, recoil shake, procedural gunshot audio, reload loop and auto-fire target lock on nearby traffic vehicles.
+30. Step 3: added seeded roadside practice dummies with separate head/body/leg hitboxes and damage multipliers, floating damage numbers, hit marker and sound, knockdown animation, XP/kill tracking and four loot-drop types collected by driving nearby.
 
 **Phase 9 — remaining polish**
-30. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-31. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-32. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+31. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+32. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+33. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
 
 ## 5. Important constraint
 

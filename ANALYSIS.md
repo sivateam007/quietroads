@@ -89,7 +89,7 @@ speed, surface, throttle, interior view and collisions. Silence makes any game f
 
 | Feature | Original | Current build | Status |
 |---|---|---|---|
-| Road/ground | PBR textures + detail blending | Tiled road/grass/rock textures, normal maps, near/far detail blend | done |
+| Road/ground | PBR textures + detail blending | CC0 PBR asphalt/grass/sand/gravel/rock with normal + roughness maps, original near/far detail blend | done |
 | Atmosphere | height/direction fog + haze + sky + stars | Height-aware haze, clouds, sun glow, stars, moon, night road studs/lamps and lighting | done |
 | Trees | alpha/normal-mapped imposters, instanced, LOD dissolve, snow | Instanced alpha/normal imposters with dithered LOD + grass/bush cards | done |
 | Vehicles | GLB with interior, dash, multiple vehicles | Fifteen original procedural vehicles, including Indian-market-inspired Hero/Bajaj/Royal Enfield/TVS/KTM bikes and Maruti/Mahindra/Suzuki cars, with interiors, driver detail, rims, lights and PBR reflections | done |
@@ -101,11 +101,12 @@ speed, surface, throttle, interior view and collisions. Silence makes any game f
 | World variety | 3 worlds, 5 road styles, seasons, shareable seed | Four locations (hills / mountains / woodland / desert), four road styles, seven skies/seasons (sunny / autumn / winter / desert / moon / sunset / mist), one-tap ENV tour, seeded URL codes, 420 m open terrain | partial |
 | Survival/progression | not in the original | Fuel, condition, pickups, XP levels, repeating missions, traffic, races and a live road map | added |
 | Settings | render scale, view distance, detail, FPS cap, key remap | Config dialog with world/style/vehicle/survival tabs, traffic, racing, keyboard, gamepad, touch, Moto G34 landscape layout and forced mobile preview | partial |
-| Rendering | ACES tone mapping, sRGB, WebGL2 | ACES + sRGB + WebGL2 + PMREM environment reflections + optional bloom | done |
+| Rendering | ACES tone mapping, sRGB, WebGL2 | ACES + sRGB + WebGL2 + CC0 HDRI PMREM reflections (procedural fallback) + SMAA/bloom | done |
 
-**Conclusion:** the build is now genuine textured 3D with atmosphere, detailed vehicles, four cameras,
-traffic, racing, controls and sound. The remaining gap to a commercial-looking game is asset fidelity
-(sculpted meshes, extra PBR layers, stronger post-processing) and deeper settings, not basic technique.
+**Conclusion:** the build is now genuine textured 3D with CC0 PBR surfaces, HDRI lighting, atmosphere,
+detailed vehicles, four cameras, traffic, racing, controls and sound. The remaining gap to a
+commercial-looking game is sculpted vehicle meshes, stronger post-processing and deeper settings,
+not basic technique.
 
 ## 4. Upgrade plan (keeps Render free Static Site viable)
 
@@ -149,10 +150,15 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 23. Curated ENV presets expose hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks from one mobile button; moon/desert lighting gets separate exposure and ground-light treatment.
 24. Graphics pass: sky/ground PMREM reflections rebuilt per season, SMAA edge smoothing, richer metallic paint/glass, wheel-arch liners, projector lighting, reflector details and instanced mountain guardrails.
 
-**Phase 7 — remaining polish**
-25. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-26. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-27. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
+**Phase 7 — CC0 asset fidelity (done)**
+25. Replaced procedural asphalt/grass/rock with Poly Haven CC0 PBR colour, normal and roughness maps; added a sand set for desert presets and gravel shoulder ribbons beside the asphalt.
+26. Loaded three CC0 1k HDRIs (day, sunset, dusk) into PMREM so vehicle paint, glass and chrome reflect a real outdoor environment, with the generated sky/ground environment kept as a fallback.
+27. Added `tools/fetch_cc0_assets.py` and `assets/cc0/SOURCES.md` so every external asset is reproducible and credited.
+
+**Phase 8 — remaining polish**
+28. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+29. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+30. Deeper settings: render scale, view distance, detail, FPS cap and key remapping.
 
 ## 5. Important constraint
 

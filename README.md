@@ -2,9 +2,9 @@
 
 An original, lightweight **open-world driving** browser game inspired by the *feel* of Slow Roads:
 procedural winding road, rolling hills, pine trees, fog, cinematic cameras, fifteen detailed vehicles,
-AI traffic, checkpoint races, optional survival missions and a live road map. All textures and
-geometry are generated in code by the scripts in `tools/` — nothing is copied from Slow Roads or
-any other game.
+AI traffic, checkpoint races, optional survival missions and a live road map. Geometry, worlds and
+vehicles are generated in code by the scripts in `tools/`; surface PBR maps and HDRI lighting are CC0
+assets from Poly Haven. Nothing is copied from Slow Roads or any other game.
 
 ## Run locally
 
@@ -16,13 +16,21 @@ python -m http.server 8080
 
 A local server is required because the game uses ES modules and an import map.
 
-To regenerate the textures after changing a generator:
+To regenerate the original procedural textures after changing a generator:
 
 ```bash
 python tools/generate_textures.py
 python tools/generate_trees.py
 python tools/generate_sky.py
 ```
+
+To re-download the CC0 PBR textures and HDRIs (requires Pillow):
+
+```bash
+python tools/fetch_cc0_assets.py
+```
+
+Sources and licence details are in `assets/cc0/SOURCES.md`.
 
 Controls: **W/S or ↑/↓** accelerate/brake (hold S past a stop to reverse), **A/D or ←/→** steer,
 **Shift** toggles a reverse speed preset, **C** cycles four views (CHASE / HOOD / CABIN / DRONE),
@@ -42,11 +50,11 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 
 | Piece | Approach |
 |---|---|
-| Rendering | Three.js r160 from a CDN (`importmap`), one WebGL canvas, sky/ground PMREM reflections that follow the season, ACES tone mapping, 2048 px soft shadows, optional CDN bloom and SMAA edge smoothing |
+| Rendering | Three.js r160 from a CDN (`importmap`), one WebGL canvas, CC0 HDRI PMREM reflections (procedural fallback) that follow the season, ACES tone mapping, 2048 px soft shadows, optional CDN bloom and SMAA edge smoothing |
 | Road | Deterministic sine-based centreline; ribbon mesh rebuilt in 250 m chunks |
-| Terrain | Tiled grass + normal map, distance-blended near/far detail, vertex tint, height-aware haze |
-| Road | Tiled asphalt + normal map and worn paint texture, real UVs along the ribbon |
-| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, textured rocks, posts, mountain guardrails; night-only studs and lamp posts |
+| Terrain | CC0 PBR grass/sand + normal and roughness maps, original distance-blended detail, vertex tint, height-aware haze |
+| Road | CC0 PBR asphalt with normal and roughness maps, CC0 gravel shoulder strips, worn paint texture and real UVs along the ribbon |
+| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, CC0 PBR rocks, posts, mountain guardrails; night-only studs and lamp posts |
 | Sky | Procedural cloud layer, sun glow, star field, moon sprite, height-aware haze |
 | Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Metallic clearcoat paint, reflective glass, treaded tyres, multi-spoke rims, wheel-arch liners, projector headlights, side/reflector lamps, detailed interiors, driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
 | Camera | Four vehicle-aware modes: smoothed chase, bonnet/fairing, locked rider/driver seat and a high DRONE view; distances, height and FOV adapt to vehicle and speed |
@@ -61,7 +69,7 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 | Controls | Keyboard, standard gamepad, and large pointer-captured touch buttons; responsive portrait plus a dedicated Moto G34-class landscape layout (`?compact=1` to test) |
 | Audio | Procedural WebAudio engine, wind and tyre noise, pitched per vehicle — no sound files |
 | Grade | Subtle CSS vignette + film grain, optional bloom, impact flash and camera shake |
-| Assets | 21 procedural WebP textures generated locally (~207 KB total) + Three.js, RoomEnvironment and optional bloom addons from CDN |
+| Assets | 14 CC0 Poly Haven PBR WebP maps + 3 CC0 1k HDRIs (~8.1 MB), 21 original procedural WebP textures (~207 KB), Three.js and optional post-processing addons from CDN |
 
 Chunks behind the car are disposed and chunks ahead are generated, so the world is endless
 without ever growing memory usage.
@@ -94,11 +102,11 @@ upgrade that service to a paid plan when you need it always-on.
 
 ## Honest scope
 
-This is an original prototype, not a clone of Slow Roads. It now has textured surfaces,
-atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen detailed vehicles with interiors
-and headlights, environment reflections, four locations, four road styles, shareable seeded codes,
-autodrive modes, survival resources, AI traffic, checkpoint races, a live road map with traffic,
-gamepad/touch controls, procedural audio, night lighting and a cinematic grade with optional bloom.
+This is an original prototype, not a clone of Slow Roads. It now has CC0 PBR surfaces, HDRI
+reflections, atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen detailed vehicles
+with interiors and headlights, four locations, four road styles, shareable seeded codes, autodrive
+modes, survival resources, AI traffic, checkpoint races, a live road map with traffic, gamepad/touch
+controls, procedural audio, night lighting and a cinematic grade with optional bloom.
 A fully polished commercial driving game would still need:
 
 - sculpted vehicle bodies and formally licensed vehicle designs

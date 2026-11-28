@@ -2,7 +2,8 @@ import * as THREE from 'three';
 
 /* ------------------------------------------------------------------
    Quiet Roads — an original, dependency-light endless driving toy.
-   Everything is generated procedurally; no external art assets.
+   Geometry, worlds and vehicles are generated in code; surface textures and
+   HDRI lighting come from CC0 Poly Haven assets (see assets/cc0/SOURCES.md).
 ------------------------------------------------------------------ */
 
 const CFG = {
@@ -297,12 +298,28 @@ const scene = new THREE.Scene();
 const horizon = new THREE.Color(0xdbe8e6);
 scene.fog = new THREE.FogExp2(horizon, 0.0024);
 
-/* A generated outdoor environment gives paint, glass and chrome believable
-   sky/ground reflections without downloading an HDRI. It is rebuilt when the
-   sky/season changes so reflections match the world. */
+/* Reflections prefer real CC0 HDRI lighting. Until an HDRI has loaded — or if
+   the CDN loader is unavailable — a generated outdoor environment keeps the
+   same responsibility: believable sky/ground reflections on paint and glass.
+   It is rebuilt when the season changes so reflections match the world. */
+const pmrem = new THREE.PMREMGenerator(renderer);
+const HDRI_FILES = { day: 'day.hdr', sunset: 'sunset.hdr', night: 'night.hdr' };
+const HDRI = { day: null, sunset: null, night: null };
 let envRT = null;
+
+function useEnvironment(next) {
+  envRT?.dispose();
+  envRT = next;
+  scene.environment = next.texture;
+}
+
 function refreshEnvironment() {
   const st = STYLES[styleIndex];
+  const key = st.night ? 'night' : st.name === 'SUNSET' ? 'sunset' : 'day';
+  if (HDRI[key]) {
+    useEnvironment(pmrem.fromEquirectangular(HDRI[key]));
+    return;
+  }
   const envScene = new THREE.Scene();
   const envSky = new THREE.Mesh(
     new THREE.SphereGeometry(12, 32, 16),
@@ -341,18 +358,30 @@ function refreshEnvironment() {
   ground.position.y = -1.5;
   envScene.add(ground);
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const next = pmrem.fromScene(envScene, 0.04);
-  envRT?.dispose();
-  envRT = next;
-  scene.environment = next.texture;
-  pmrem.dispose();
+  useEnvironment(pmrem.fromScene(envScene, 0.04));
   envSky.geometry.dispose();
   envSky.material.dispose();
   groundGeo.dispose();
   groundMat.dispose();
 }
 refreshEnvironment();
+
+/* Optional: load real HDR lighting from the same static site. If anything
+   fails, the generated environment above remains active. */
+(async () => {
+  try {
+    const { RGBELoader } = await import('three/addons/loaders/RGBELoader.js');
+    const loader = new RGBELoader();
+    await Promise.all(Object.entries(HDRI_FILES).map(async ([key, file]) => {
+      const tex = await loader.loadAsync(`./assets/cc0/${file}`);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      HDRI[key] = tex;
+    }));
+    refreshEnvironment();
+  } catch (_) {
+    // Generated reflections are a complete fallback, so no error is user-visible.
+  }
+})();
 
 /* Height-aware atmospheric haze.
    Three.js' stock fog is distance-only; patching its shader chunks lets the
@@ -479,7 +508,9 @@ sun.shadow.radius = 2;
 scene.add(sun);
 scene.add(sun.target);
 
-/* ---------- original procedural textures ---------- */
+/* ---------- surface textures ----------
+   CC0 PBR maps from Poly Haven for asphalt, grass, sand, gravel and rock.
+   Trees, paint, detail overlays and tyres stay original procedural WebP. */
 const texLoader = new THREE.TextureLoader();
 function texture(file, srgb = false) {
   const t = texLoader.load(`./assets/${file}`);
@@ -489,11 +520,17 @@ function texture(file, srgb = false) {
   return t;
 }
 const TEX = {
-  road: texture('road_base.webp', true),
-  roadN: texture('road_normal.webp'),
-  grass: texture('grass.webp', true),
-  grassN: texture('grass_normal.webp'),
-  gravel: texture('gravel.webp', true),
+  road: texture('cc0/asphalt_diff.webp', true),
+  roadN: texture('cc0/asphalt_nor.webp'),
+  roadR: texture('cc0/asphalt_rough.webp'),
+  grass: texture('cc0/grass_diff.webp', true),
+  grassN: texture('cc0/grass_nor.webp'),
+  grassR: texture('cc0/grass_rough.webp'),
+  sand: texture('cc0/sand_diff.webp', true),
+  sandN: texture('cc0/sand_nor.webp'),
+  sandR: texture('cc0/sand_rough.webp'),
+  gravel: texture('cc0/gravel_diff.webp', true),
+  gravelN: texture('cc0/gravel_nor.webp'),
   detailNear: texture('ground_detail_near.webp', true),
   detailFar: texture('ground_detail_far.webp', true),
   paint: texture('road_paint.webp', true),
@@ -502,8 +539,9 @@ const TEX = {
   pineN: texture('tree_pine_normal.webp'),
   broad: texture('tree_broadleaf.webp', true),
   broadN: texture('tree_broadleaf_normal.webp'),
-  rock: texture('rock.webp', true),
-  rockN: texture('rock_normal.webp'),
+  rock: texture('cc0/rock_diff.webp', true),
+  rockN: texture('cc0/rock_nor.webp'),
+  rockR: texture('cc0/rock_rough.webp'),
   grassCard: texture('grass_card.webp', true),
   bushCard: texture('bush_card.webp', true),
   clouds: texture('clouds.webp', true),
@@ -538,18 +576,23 @@ scene.add(moon);
 
 /* ---------- shared materials / geometries ---------- */
 const matRoad = new THREE.MeshStandardMaterial({
-  map: TEX.road, normalMap: TEX.roadN,
-  normalScale: new THREE.Vector2(0.45, 0.45),
-  roughness: 0.96, metalness: 0,
+  map: TEX.road, normalMap: TEX.roadN, roughnessMap: TEX.roadR,
+  normalScale: new THREE.Vector2(0.85, 0.85),
+  roughness: 0.98, metalness: 0,
+});
+const matShoulder = new THREE.MeshStandardMaterial({
+  map: TEX.gravel, normalMap: TEX.gravelN,
+  normalScale: new THREE.Vector2(0.9, 0.9),
+  roughness: 1,
 });
 const matLine = new THREE.MeshStandardMaterial({ map: TEX.paint, roughness: 0.84 });
 const matDash = new THREE.MeshStandardMaterial({ map: TEX.paint, roughness: 0.84 });
 const matTerrain = new THREE.MeshStandardMaterial({
-  map: TEX.grass, normalMap: TEX.grassN,
-  normalScale: new THREE.Vector2(0.75, 0.75),
+  map: TEX.grass, normalMap: TEX.grassN, roughnessMap: TEX.grassR,
+  normalScale: new THREE.Vector2(1.0, 1.0),
   vertexColors: true, roughness: 1,
-  /* Two extra detail octaves, blended by view distance: crisp close up,
-     soft in the distance, so the ground never turns into a moiré mess. */
+  /* Two original detail octaves, blended by view distance. They are mixed
+     gently over the CC0 base map: crisp close up, soft far away, no moiré. */
   onBeforeCompile(shader) {
     shader.uniforms.detailNearMap = { value: TEX.detailNear };
     shader.uniforms.detailFarMap = { value: TEX.detailFar };
@@ -562,7 +605,7 @@ const matTerrain = new THREE.MeshStandardMaterial({
           float detailMix = smoothstep(45.0, 190.0, vFogDepth);
           vec3 detailNear = texture2D(detailNearMap, vMapUv * 2.2).rgb;
           vec3 detailFar = texture2D(detailFarMap, vMapUv * 0.6).rgb;
-          diffuseColor.rgb *= mix(detailNear, detailFar, detailMix);
+          diffuseColor.rgb *= mix(vec3(1.0), mix(detailNear, detailFar, detailMix), 0.35);
         #endif`);
   },
 });
@@ -591,8 +634,8 @@ function treeMaterial(map, normalMap) {
 const matPine = treeMaterial(TEX.pine, TEX.pineN);
 const matBroad = treeMaterial(TEX.broad, TEX.broadN);
 const matRock = new THREE.MeshStandardMaterial({
-  map: TEX.rock, normalMap: TEX.rockN,
-  normalScale: new THREE.Vector2(0.7, 0.7),
+  map: TEX.rock, normalMap: TEX.rockN, roughnessMap: TEX.rockR,
+  normalScale: new THREE.Vector2(1.1, 1.1),
   color: 0xffffff, roughness: 1,
 });
 const matPost = new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.8 });
@@ -686,6 +729,7 @@ function buildChunk(index) {
   const owned = [];
 
   const roadPos = [], roadIdx = [], roadUV = [];
+  const shoulderPos = [], shoulderIdx = [], shoulderUV = [];
   const linePos = [], lineIdx = [], lineUV = [];
   const dashPos = [], dashIdx = [], dashUV = [];
   const terrPos = [], terrCol = [], terrIdx = [], terrUV = [];
@@ -703,6 +747,23 @@ function buildChunk(index) {
     if (i < SAMPLES) {
       const a = i * 2;
       quad(roadIdx, a, a + 1, a + 2, a + 3);
+    }
+
+    // gravel shoulder strips, tucked just below the asphalt surface
+    for (const side of SIDES) {
+      const outer = CFG.halfWidth + 1.3;
+      const w0 = side < 0 ? outer : CFG.halfWidth;
+      const w1 = side < 0 ? CFG.halfWidth : outer;
+      [w0, w1].forEach((w, j) => {
+        shoulderPos.push(c.x + n.x * side * w, c.y + 0.018, c.z + n.z * side * w);
+        shoulderUV.push(j, s * 0.12);
+      });
+      if (i < SAMPLES) {
+        const a = i * 4 + (side < 0 ? 0 : 2);
+        const b = (i + 1) * 4 + (side < 0 ? 0 : 2);
+        if (side < 0) quad(shoulderIdx, a, b, a + 1, b + 1);
+        else quad(shoulderIdx, a, a + 1, b, b + 1);
+      }
     }
 
     // edge lines (two thin ribbons in one geometry)
@@ -747,6 +808,8 @@ function buildChunk(index) {
 
   const road = meshFrom(roadPos, roadIdx, matRoad, null, roadUV);
   group.add(road);
+  const shoulder = meshFrom(shoulderPos, shoulderIdx, matShoulder, null, shoulderUV);
+  group.add(shoulder);
   const lines = meshFrom(linePos, lineIdx, matLine, null, lineUV);
   lines.receiveShadow = false;
   group.add(lines);
@@ -1013,6 +1076,11 @@ function applyStyle() {
   const st = STYLES[styleIndex];
   refreshEnvironment();
   matRoad.color.setHex(WORLDS[worldIndex].road);
+  const desertSurface = WORLDS[worldIndex].name === 'DESERT' || st.name === 'DESERT';
+  matTerrain.map = desertSurface ? TEX.sand : TEX.grass;
+  matTerrain.normalMap = desertSurface ? TEX.sandN : TEX.grassN;
+  matTerrain.roughnessMap = desertSurface ? TEX.sandR : TEX.grassR;
+  matTerrain.normalScale.setScalar(desertSurface ? 0.70 : 1.0);
   scene.fog.color.setHex(st.fog);
   scene.fog.density = st.density;
   sky.material.uniforms.topColor.value.setHex(st.sky);

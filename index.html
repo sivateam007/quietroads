@@ -228,6 +228,11 @@
     #xp-bar { background: #4f7f9a; }
     #surv-clock { font-size: 8px; letter-spacing: .12em; color: #6b7472; margin-top: 7px; }
     #surv-objective { font-size: 8px; line-height: 1.35; color: var(--accent-dark); margin-top: 3px; }
+    #save-status { font-size: 7px; letter-spacing: .10em; color: #6b7472; margin-top: 3px; }
+    #save-status.error { color: #b45f6b; }
+    #ow-quest { font-size: 8px; line-height: 1.3; color: var(--accent-dark); margin-top: 5px; }
+    #ow-quest-track { height: 3px; margin-top: 3px; background: rgba(35,43,45,.14); }
+    #ow-quest-bar { display: block; height: 100%; background: #d98b42; width: 0; }
     #surv-prompt {
       position: fixed; left: 50%; bottom: clamp(96px, 16vh, 150px); transform: translateX(-50%);
       z-index: 10; pointer-events: none; opacity: 0; transition: opacity .2s;
@@ -235,6 +240,27 @@
       font-size: 9px; letter-spacing: .16em; white-space: nowrap;
     }
     #surv-prompt.show { opacity: 1; }
+    #ow-guide {
+      display: block; position: fixed; left: 50%; top: clamp(52px, 8vh, 82px);
+      transform: translateX(-50%); z-index: 12; width: min(340px, 78vw); padding: 11px 13px;
+      pointer-events: auto; color: var(--ink); background: rgba(243,241,234,.95);
+      border: 1px solid rgba(35,43,45,.2); backdrop-filter: blur(6px);
+    }
+    #ow-guide b { display: block; font-size: 9px; letter-spacing: .16em; color: var(--accent-dark); }
+    #ow-guide span { display: block; font-size: 9px; line-height: 1.45; margin-top: 5px; color: #4f5a58; }
+    #ow-guide em { display: block; font-size: 7px; font-style: normal; letter-spacing: .08em; margin-top: 6px; color: #8a918e; }
+    #ow-guide button {
+      cursor: pointer; margin-top: 7px; border: 1px solid rgba(35,43,45,.2); padding: 4px 8px;
+      background: rgba(255,255,255,.55); color: var(--ink); font: inherit; font-size: 8px;
+    }
+    #control-hints {
+      display: none; position: fixed; left: 50%; bottom: clamp(76px, 12vh, 122px);
+      transform: translateX(-50%); z-index: 9; pointer-events: none; white-space: nowrap;
+      padding: 5px 10px; background: rgba(35,43,45,.62); color: #f3f1ea;
+      font-size: 8px; letter-spacing: .10em;
+    }
+    body.survival-on.running #control-hints { display: block; }
+    body.walker-on #control-hints { background: rgba(217,139,66,.82); color: #232b2d; }
     #surv-pack {
       position: fixed; right: clamp(14px, 2.4vw, 30px); top: clamp(210px, 30vh, 300px);
       z-index: 10; width: 220px; max-height: 52vh; overflow: auto; padding: 10px 12px;
@@ -281,6 +307,9 @@
       font: inherit; font-size: 8px; letter-spacing: .08em;
     }
     #ow-touch button:active { background: rgba(217,139,66,.55); }
+    #ow-touch .walk-only { display: none; }
+    body.walker-on #ow-touch .drive-only { display: none; }
+    body.walker-on #ow-touch .walk-only { display: inline-block; }
     #mission {
       position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(188px, 26vh, 252px);
       z-index: 9; width: 190px; padding: 9px 11px; pointer-events: none;
@@ -636,8 +665,15 @@
     body.compact-landscape .ow-actions button { font-size: 6px; padding: 4px 2px; }
     body.compact-landscape #surv-clock,
     body.compact-landscape #surv-objective,
+    body.compact-landscape #save-status,
+    body.compact-landscape #ow-quest,
     body.compact-landscape .ow-line { font-size: 6px; }
     body.compact-landscape #surv-prompt { bottom: 78px; font-size: 7px; padding: 5px 9px; }
+    body.compact-landscape #control-hints { bottom: 68px; font-size: 6px; padding: 3px 6px; }
+    body.compact-landscape #ow-guide { top: 118px; width: 220px; padding: 7px 9px; }
+    body.compact-landscape #ow-guide b { font-size: 7px; }
+    body.compact-landscape #ow-guide span { font-size: 7px; margin-top: 3px; }
+    body.compact-landscape #ow-guide em { font-size: 6px; margin-top: 3px; }
     body.compact-landscape .map-legend { font-size: 6px; padding: 3px 6px; }
     body.compact-landscape #ow-touch { bottom: 112px; }
     body.compact-landscape #ow-touch button { min-width: 38px; font-size: 7px; padding: 4px 5px; }
@@ -724,10 +760,11 @@
     <canvas id="minimap" width="380" height="244"></canvas>
     <div class="map-label"><span>ROAD MAP</span><span id="map-dist">0.00 km</span></div>
     <div class="map-legend">
-      <span><i class="lg-cache"></i>CACHE</span>
+      <span><i class="lg-cache"></i>CACHE / SHOP / FARM</span>
       <span><i class="lg-garage"></i>GARAGE</span>
-      <span><i class="lg-bunker"></i>BUNKER</span>
-      <span><i class="lg-camp"></i>CAMP</span>
+      <span><i class="lg-bunker"></i>BUNKER / CHECKPOINT</span>
+      <span><i class="lg-camp"></i>CAMP / WATER / CLINIC</span>
+      <span>SIGNED LANDMARKS · DRAG MAP TO LOOK</span>
     </div>
   </div>
 
@@ -754,11 +791,21 @@
       <div class="bar"><i id="warmth-bar"></i></div>
     </div>
     <div id="surv-clock">DAY 1 · 06:00</div>
+    <div id="save-status" aria-live="polite">SAVED</div>
     <div id="surv-objective">SCAVENGE LANDMARKS FOR SUPPLIES</div>
+    <div id="ow-quest">OBJECTIVE · SCAVENGE 0/3</div>
+    <div id="ow-quest-track"><i id="ow-quest-bar"></i></div>
     <div id="xp-track"><i id="xp-bar"></i></div>
   </div>
 
   <div id="surv-prompt"></div>
+  <div id="ow-guide" class="ui-hidden">
+    <b id="ow-guide-title">WELCOME TO THE ROAD</b>
+    <span id="ow-guide-text">Follow the orange beacon to a landmark, stop and search it.</span>
+    <em id="ow-guide-keys">PC: F exit / enter · E use · TAB pack · G guide<br>Touch: USE / RIDE / LOOT buttons · Gamepad: X ride · A use · Y loot</em>
+    <button type="button" data-ow="guide">HIDE GUIDE</button>
+  </div>
+  <div id="control-hints">WASD DRIVE · F EXIT / ENTER · E USE · TAB PACK · G GUIDE</div>
   <div id="surv-pack" class="ui-hidden">
     <div class="ow-head"><span>SURVIVAL PACK</span><span id="ow-clock">06:00 · DAY 1</span></div>
     <div class="ow-grid">
@@ -768,8 +815,11 @@
       <div><span>fuel cans</span><b id="ow-fuel-can">0</b></div>
       <div><span>repair kits</span><b id="ow-repair-kit">0</b></div>
       <div><span>bandages</span><b id="ow-bandage">0</b></div>
+      <div><span>tech cores</span><b id="ow-core">0</b></div>
     </div>
+    <div id="ow-quest-pack" class="ow-line">OBJECTIVE · SCAVENGE 0/3 · +90 XP</div>
     <div id="ow-gear" class="ow-line">TANK 0 · TYRES 0 · ARMOUR 0 · WEAPON 0</div>
+    <div id="ow-camp" class="ow-line">CAMP · WATER 0 · GARDEN 0 · WORKSHOP 0</div>
     <div id="ow-stats" class="ow-line">SITES 0 · CAMPS 0 · RAIDS 0 · NIGHTS 0</div>
     <div class="ow-actions">
       <button type="button" data-ow="eat">4 · EAT</button>
@@ -787,9 +837,15 @@
       <button type="button" data-ow="tyres">UPGRADE TYRES</button>
       <button type="button" data-ow="armour">UPGRADE ARMOUR</button>
       <button type="button" data-ow="weapon">UPGRADE WEAPON</button>
+      <button type="button" data-ow="tier">RAISE GEAR TIER</button>
+      <button type="button" data-ow="camp-water">BASE · WATER</button>
+      <button type="button" data-ow="camp-garden">BASE · GARDEN</button>
+      <button type="button" data-ow="camp-workshop">BASE · WORKSHOP</button>
+      <button type="button" data-ow="vehicle">F · EXIT / ENTER</button>
+      <button type="button" data-ow="guide">G · GUIDE</button>
       <button type="button" data-ow="reset-world">RESET WORLD</button>
     </div>
-    <div class="settings-foot">Supplies and landmarks are stored in this browser for this world seed. Loot crates, bunkers and camps respawn as you drive.</div>
+    <div class="settings-foot">Progress is saved in this browser for this world seed. Walking up to a landmark finds better loot; build a camp, upgrade it, then take on the next objective.</div>
   </div>
 
   <div id="combat-hud" class="ui-hidden">
@@ -887,13 +943,13 @@
   </div>
 
   <div id="ow-touch">
-    <button type="button" data-ow="eat">EAT</button>
-    <button type="button" data-ow="drink">DRINK</button>
-    <button type="button" data-ow="bandage">HEAL</button>
-    <button type="button" data-ow="use-fuel">FUEL</button>
-    <button type="button" data-ow="use-repair">FIX</button>
+    <button type="button" data-ow="vehicle">RIDE</button>
+    <button type="button" data-ow="scavenge">USE / LOOT</button>
+    <button type="button" class="drive-only" data-ow="eat">EAT</button>
+    <button type="button" class="drive-only" data-ow="drink">DRINK</button>
+    <button type="button" class="drive-only" data-ow="bandage">HEAL</button>
+    <button type="button" class="walk-only" data-ow="guide">GUIDE</button>
     <button type="button" data-ow="camp">CAMP</button>
-    <button type="button" data-ow="scavenge">LOOT</button>
     <button type="button" data-ow="pack">PACK</button>
   </div>
 
@@ -1029,7 +1085,7 @@
           <span class="val" id="ow-clock-val">06:00</span>
           <button data-ow="reset-world" data-dir="0">RESET</button>
         </div>
-        <div class="settings-foot">Open-world survival adds hunger, thirst, warmth, scavenging, crafting, camps, gear upgrades and raider threats. Press <b>Tab</b> for the pack, <b>4/5/6</b> to eat/drink/heal, <b>7</b> to camp, <b>Enter</b> to loot a landmark and <b>8/9/0</b> to craft. Fuel cans, repair kits and gear upgrades are in the pack. On a gamepad: <b>Y</b> loots, <b>B</b> opens the pack, and the D-pad eats/drinks. Traffic uses <b>L</b>, races <b>K</b>, missions <b>J</b> and the map <b>H</b>.</div>
+        <div class="settings-foot">Open-world survival adds on-foot exploration, denser signed landmarks, repeatable objectives, base upgrades, crafting, camps, gear tiers and gentler raider waves. Press <b>P</b> for survival, <b>F</b> to exit/enter the vehicle, <b>E</b> or <b>Enter</b> to search, <b>G</b> for the guide and <b>Tab</b> for the pack. <b>4/5/6</b> eat/drink/heal, <b>7</b> camp, <b>8/9/0</b> craft. On foot, <b>WASD</b> walk and drag the view; on a gamepad use <b>X</b> to ride, <b>A</b> use, <b>Y</b> loot, <b>B</b> pack and the D-pad eats/drinks. Traffic uses <b>L</b>, races <b>K</b>, missions <b>J</b> and the map <b>H</b>.</div>
       </div>
 
       <div class="tabpage" data-page="device">
@@ -1106,9 +1162,10 @@
         <div><b>I</b> next environment preset</div>
         <div><b>B N</b> change road style</div>
         <div><b>E Q / U</b> season &amp; sun/moon sky</div>
-        <div><b>F / G</b> autodrive mode</div>
+        <div><b>F / G</b> autodrive mode (survival: F ride, G guide)</div>
         <div><b>L</b> traffic &nbsp; <b>K</b> checkpoint race</div>
         <div><b>P</b> survival &nbsp; <b>H</b> map &nbsp; <b>J</b> mission</div>
+        <div><b>SURVIVAL</b> E use · Tab pack · WASD walk on foot</div>
         <div><b>MOBILE</b> speed slider · REV · SKY · ENV</div>
         <div><b>T</b> settings &nbsp; <b>M</b> mute</div>
         <div><b>R</b> restart &nbsp; <b>Esc</b> pause</div>

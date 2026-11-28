@@ -171,10 +171,13 @@ budget is only ~200 KB of original WebP textures; higher-fidelity work could gro
 **Phase 9 — open-world survival (done)**
 39. Step 12: replaced the thin survival layer with a full open-world loop. Survival mode now enables the combat systems at runtime while `?combat=1` keeps its wider sandbox. Added a separate `quietroads.openworld.v1` store keyed by world seed/location/road so hunger, thirst, warmth, health, fuel, condition, inventory, gear, looted sites, camp and position persist without changing the profile shape. Added six seeded landmark types with chunk lifecycle handling, map diamonds, nearby prompts, loot and respawn; needs drain and a day/night clock; eating, drinking, healing, fuel cans, repair kits, crafting and persistent camps with rest; bunker ambushes; and upgradeable tank, tyres, armour and weapon gear that feeds into max fuel, off-road wear, incoming damage and weapon damage. Added a survival pack panel, objective log, map legend, keyboard/Tab/gamepad/touch actions and a reset-world row. Normal driving remains unchanged, and browser checks covered save/reload, scavenging, camps, waves, mobile touch, seed changes and the combat sandbox with no console errors.
 
-**Phase 10 — remaining polish**
-40. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
-41. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
-42. Remaining settings: view distance, detail level, FPS cap and key remapping.
+**Phase 10 — open-world survival rebuild (done)**
+40. Step 13: rebuilt the rejected survival loop around the six reported problems. Added a real on-foot mode with a parked-car anchor, animated procedural walker, third-person camera, sub-metre road projection, `F` ride/exit and context-sensitive `E`/`Enter` interactions; driving, traffic collisions, fuel/condition drain, shooting, enemy targeting, loot pickup and the map all switch to the active actor. Landmarks are now 2-4 per chunk with twelve types, roadside signs/icons, tiered loot, tech cores and closer spacing. Added six-step onboarding, a persistent objective chain with progress/rewards, base water/garden/workshop upgrades, gear tiers, gentler survival-only needs/waves/damage, and a sanitised versioned save with v1 migration, corrupt-data recovery, periodic/immediate saves and a visible save indicator. Keyboard, touch, compact landscape and gamepad mappings were updated together. Browser verification covered normal mode, survival, on-foot walk/save/reload/deep search, consumables/crafting/camp, corrupt saves, mobile touch, `?combat=1`, and no console errors in the final run.
+
+**Phase 11 — remaining polish**
+41. Sculpted GLB bodies and interiors, extra PBR layers, and stronger post-processing (SSAO/motion blur/HDR grading).
+42. More biomes, authored structures, deeper physics, destructible damage and smarter traffic behaviour.
+43. Remaining settings: view distance, detail level, FPS cap and key remapping.
 
 ## 5. Important constraint
 

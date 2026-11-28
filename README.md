@@ -2,8 +2,9 @@
 
 An original, lightweight **open-world driving** browser game inspired by the *feel* of Slow Roads:
 procedural winding road, rolling hills, pine trees, fog, cinematic cameras, fifteen detailed vehicles,
-AI traffic, checkpoint races, a full open-world survival loop with landmarks, crafting and persistent
-camps, a live road map and a local profile with daily goals, streaks and achievements. Geometry,
+AI traffic, checkpoint races, a full open-world survival loop with on-foot exploration, signed
+landmarks, repeatable objectives, crafting, persistent camps and base upgrades, a live road map and
+a local profile with daily goals, streaks and achievements. Geometry,
 worlds and vehicles are generated in code by the scripts in `tools/`; surface PBR maps and HDRI
 lighting are CC0 assets from Poly Haven. Nothing is copied from Slow Roads or any other game.
 
@@ -36,12 +37,14 @@ Sources and licence details are in `assets/cc0/SOURCES.md`.
 Controls: **W/S or ↑/↓** accelerate/brake (hold S past a stop to reverse), **A/D or ←/→** steer,
 **Shift** toggles a reverse speed preset, **C** cycles four views (CHASE / HOOD / CABIN / DRONE),
 **V** cycles fifteen vehicles, **Z/X** location, **I** next environment preset, **B/N** road style,
-**E/Q** season, **U** toggles sun/moon sky, **F/G** autodrive OFF/CRUISE/SPORT, **P** open-world
-survival mode, **H** road map, **L** traffic on/off, **J** next mission, **K** checkpoint race,
-**T** settings, **M** mute, **R** restart, **Esc** pause.
-In survival mode press **Tab** for the pack, **4/5/6** eat/drink/heal, **7** build a camp,
-**Enter** scavenge a nearby landmark and **8/9/0** craft fuel cans, repair kits and bandages.
-Fuel cans, repair kits and the four gear upgrades are also on pack buttons and touch controls.
+**E/Q** season, **U** toggles sun/moon sky, **F/G** autodrive OFF/CRUISE/SPORT outside survival,
+**P** open-world survival mode, **H** road map, **L** traffic on/off, **J** next mission,
+**K** checkpoint race, **T** settings, **M** mute, **R** restart, **Esc** pause.
+In survival mode press **F** to exit/enter the parked vehicle, **WASD** to walk and drag the view,
+**E/Enter** to use/search/rest, **Tab** for the pack, **G** for the guide, **4/5/6** eat/drink/heal,
+**7** build a camp and **8/9/0** craft fuel cans, repair kits and bandages. On-foot searches find
+better loot. Fuel cans, repair kits, gear tiers/upgrades and base upgrades are on pack buttons and
+touch controls (RIDE, USE/LOOT, GUIDE, CAMP, PACK).
 Add `?combat=1` for the wider experimental shooter sandbox: **1/2/3** select PISTOL / SMG / RIFLE,
 **left mouse** or **Space** fires, **right mouse** aims more tightly, **R** reloads, **Y** toggles
 auto-fire (locks onto the nearest visible hostile or target), **Backspace** restarts.
@@ -59,7 +62,8 @@ speed-step size, lifetime stats and achievements. A DAILY RUN panel shows the ro
 current streak while driving.
 A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
 change settings, Back toggles survival, L3 toggles the map and R3 starts a race. In survival mode,
-Y loots, B opens the pack, and D-pad up/down eats/drinks. The top-right panel has buttons for every
+left stick walks, X rides/exits, A uses, Y loots, B opens the pack, LB shows the guide, RB builds a
+camp, and D-pad up/down/right eats/drinks/heals. The top-right panel has buttons for every
 option. Touch devices get big pointer-captured steering/pedal buttons
 plus a signed speed slider (negative = reverse), REV, SKY and ENV shortcuts. Touch controls are now
 detected automatically; `?mobile=1` forces and `?mobile=0` disables them in a desktop browser.
@@ -78,18 +82,19 @@ prompt that can be dismissed. `?quality=low|balanced|high` presets pixel ratio, 
 | Sky | Procedural cloud layer, sun glow, star field, moon sprite, height-aware haze |
 | Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Metallic clearcoat paint, reflective glass, treaded tyres, multi-spoke rims, wheel-arch liners, projector headlights, side/reflector lamps, detailed interiors, driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
 | Camera | Four vehicle-aware modes: smoothed chase, bonnet/fairing, locked rider/driver seat and a high DRONE view; distances, height and FOV adapt to vehicle and speed |
+| On-foot exploration | Survival-only procedural walker with animated limbs, third-person camera and view drag. `F` parks/enters the car; `E` uses nearby landmarks, camps or the vehicle. World position is projected back to sub-metre road coordinates so walking actually advances the endless road, chunks, map and objective tracking |
 | Driving | Signed speed: hold brake past zero to reverse, or use the slider/Shift preset. Per-vehicle acceleration, top speed and reverse limit; curvature-compensated steering; OFF/CRUISE/SPORT autodrive that yields instantly to player input |
 | Traffic | Original cars, bikes, vans, trucks and autos with four densities (OFF / LIGHT / BUSY / RUSH), lane following, wheel spin and collision damage feedback |
 | Racing | Checkpoint gates, a rival car, timed gate runs, chase missions, clean-driving goals and XP rewards |
 | Survival | Toggleable fuel and vehicle-condition drain, off-road wear, traffic impacts, roadside fuel/repair/supply pickups, repeating missions, XP and levelling with a full-service bonus |
-| Open-world survival | Hunger, thirst, warmth and day/night clock; seeded caches, garages, camps, wrecks, bunkers and lookouts with respawning loot; scavenge, eat/drink/heal, craft, build persistent camps, rest for health, upgrade tank/tyres/armour/weapon, and trigger bunker ambushes. Needs, inventory, gear, looted sites, camp and position are stored per seed in `localStorage` under `quietroads.openworld.v1` |
+| Open-world survival | Hunger, thirst, warmth and a slower day/night clock; twelve seeded landmark types placed 2-4 per 250 m chunk, with roadside signs, tiered loot and respawn. Search on foot for deeper loot and tech cores, chain repeatable SCAVENGE / SUPPLIES / CRAFT / BASE / DEFEND / EXPLORE / UPGRADE objectives, eat/drink/heal, craft, build persistent camps with water/garden/workshop upgrades, raise gear tier and install tank/tyres/armour/weapon upgrades. Needs, inventory, quests, camp build, gear, looted sites, parked car and walker pose are sanitised and stored per seed in `localStorage` under `quietroads.openworld.v1`, with a visible save indicator and recovery from corrupt data |
 | Combat shooting | `?combat=1` adds three firing weapons, ammo/reserve counters, reload timers, spread/recoil, tracers, muzzle flashes, sparks, shell casings, procedural gunshots and auto-fire target lock; survival mode enables the same systems at runtime without widening the world |
 | Practice targets | Seeded roadside dummies with head/body/leg hitboxes, damage numbers, hit markers, critical hits, knockdown animation and ammo/health/armour/XP loot drops |
 | Hostile raiders | Two seeded enemies per chunk with patrol/chase/cover states, line-of-sight checks, two-round bursts, distance/speed-based accuracy, return fire, directional player damage, red tracers, knockdowns, XP and loot; auto-fire prefers hostiles |
 | Waves and loot | Timed waves spawn ahead of the car with more, tougher and more accurate raiders; a wave clears only after every raider is downed, with replacements spawned if you outrun them. Clearing a wave grants bonus XP and a supply crate. Drops are need-biased toward health, armour or ammo and scale in tier with wave/level, with a short pickup delay |
 | Combat missions | Rotating flag-gated objectives: PURGE raiders, land HEADSHOTs, clear WAVES, SCAVENGE drops or complete a PATROL distance. Progress appears in its own HUD panel, rewards scale with level, and a new mission chains in automatically |
 | Death and levels | Zero health freezes the drive and opens a downed screen with kills, best wave and deaths; auto-respawn after five seconds or skip manually. Respawning clears nearby threats, grants two seconds of immunity and costs 25% of level XP plus 35% of reserve ammo. Level-ups grant health, armour and ammo with a banner, and the combat HUD tracks kills, best wave, deaths and XP progress |
-| Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button. Survival mode adds colour-coded landmark diamonds and the built camp square; combat mode zooms out, stays visible and marks raiders, loot, practice targets and the roam boundary |
+| Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button. Survival mode adds signed, colour-coded landmark diamonds with type icons and the built camp square, follows the walker, and can be dragged to look around; combat mode zooms out, stays visible and marks raiders, loot, practice targets and the roam boundary |
 | World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming, or 1200 m with a 900 m roam limit in `?combat=1` plus distant trees, rocks and instanced ruins. Survival mode keeps the normal widths and still spawns landmarks and threats |
 | Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |
 | Share codes | URL hash and settings dialog store location, road, season, vehicle, seed, survival mode and traffic density (`-T0` to `-T3`); old codes without the suffix still load; `GENERATE` makes a fresh landscape |
@@ -130,24 +135,23 @@ client-side and you avoid all of those limits.
 If you later add multiplayer or leaderboards, put a small Node/WebSocket service behind it;
 upgrade that service to a paid plan when you need it always-on.
 
-## Final verification (Step 12)
+## Final verification (Step 13)
 
-The deployment-ready build was checked end to end:
+The rebuild was checked in the browser after the final code changes:
 
-- 48 files, about 8.6 MB total; every referenced texture and HDRI exists locally
-- `render.yaml` uses a static site with `echo skip` and publishes the repo root
-- normal, `?mobile=1&compact=1&quality=low`, survival and `?combat=1` modes load without errors
-- all six settings tabs open, and seeded share codes restore world/road/style/vehicle/mode/traffic
-- survival mode enables combat at runtime while preserving normal terrain and roam widths
-- seven seeded landmarks spawned across nearby chunks; scavenge, loot, camp, raider wave, needs
-  drain, crafting, consumables and all four gear upgrades worked in browser tests
-- hunger/thirst/warmth/health, inventory, gear, looted sites, camp and position survived reload
-  through the separate `quietroads.openworld.v1` key; RESET WORLD cleared only that seed
-- touch survival buttons appear with mobile UI; gamepad survival actions use Y/B/D-pad
-- no failed network requests, no missing favicon, no console errors
-- Lighthouse: Accessibility 1.00, Best Practices 1.00, SEO 1.00
-- ~57-60 FPS normal, ~50 FPS combat in the in-app browser; ~41 FPS with a full survival chunk
-  set and an active wave in the instrumented test run
+- `Get-Content js/main.js -Raw | node --input-type=module --check` passes
+- normal driving, `P` survival, `?combat=1` sandbox and `?compact=1` mobile layouts load cleanly
+- normal mode still hides survival HUD/guide/hints; `?combat=1` keeps its wide roam and combat HUD
+- survival starts with a six-step guide, an objective with progress, and a visible save indicator
+- `F` exits/enters the parked car; keyboard and simulated-gamepad walking advanced the road by metres,
+  updated the map distance, and restored the walker pose after reload
+- signed landmarks are dense enough for quick roadside searches; on-foot deep search found a SHOP,
+  granted loot/XP and advanced the tutorial and objective
+- consumables, camp building and crafting changed the persisted inventory/stats, and save/reload
+  restored needs, inventory, quest, camp, parked car and walker position
+- a deliberately corrupt versioned save was repaired to a fresh valid record without console errors
+- compact/touch layout shows walk-only controls and hides driving-only buttons while on foot
+- no temporary browser test hooks remain in the source; the final single-tab run had no console errors
 
 ## Honest scope
 
@@ -156,8 +160,9 @@ reflections, atmospheric haze, LOD imposter trees, grass/rocks, clouds, fifteen 
 with interiors and headlights, four locations, four road styles, shareable seeded codes, autodrive
 modes, survival resources, AI traffic, checkpoint races, a live road map with traffic, gamepad/touch
 controls, procedural audio, night lighting, a local profile with daily goals and achievements, a
-cinematic grade with optional bloom, and a persistent open-world survival loop with landmarks,
-crafting, camps, gear progression and raider ambushes. The combat layer can fire PISTOL / SMG / RIFLE
+cinematic grade with optional bloom, and a persistent open-world survival loop with on-foot
+exploration, signed landmarks, chained objectives, crafting, camps, base/gear upgrades and raider
+ambushes. The combat layer can fire PISTOL / SMG / RIFLE
 rounds at the world, traffic, roadside practice dummies and hostile raiders that chase, take cover and
 shoot back with hit zones, damage numbers, knockdowns and tiered loot, while a wider `?combat=1`
 country with ruins, escalating waves, combat missions, death/respawn penalties and level-up supply

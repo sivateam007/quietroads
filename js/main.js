@@ -2164,11 +2164,57 @@ const cars = VEHICLES.map((sp) => sp.kind === 'bike' ? makeBike(sp) : sp.kind ==
 cars.forEach((v, i) => { v.visible = i === 0; scene.add(v); });
 let car = cars[0];
 
+/* A small original procedural walker used only by survival mode. It is kept
+   outside the vehicle list so cruise mode never pays for or displays it. */
+function makeWalker() {
+  const g = new THREE.Group();
+  const coat = new THREE.MeshStandardMaterial({ color: 0x3f5d5a, roughness: 0.88 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xd7a884, roughness: 0.9 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a3133, roughness: 0.9 });
+  const packMat = new THREE.MeshStandardMaterial({ color: 0xc08a4a, roughness: 0.76 });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.76, 0.32), coat);
+  torso.position.y = 1.16;
+  torso.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 9), skin);
+  head.position.y = 1.72;
+  head.castShadow = true;
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.48, 0.22), packMat);
+  pack.position.set(0, 1.20, 0.27);
+  const limbs = {};
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.15, 0.78, 0);
+    const legMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.20), dark);
+    legMesh.position.y = -0.39;
+    legMesh.castShadow = true;
+    leg.add(legMesh);
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.38, 1.48, 0);
+    const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.64, 0.17), coat);
+    armMesh.position.y = -0.32;
+    arm.add(armMesh);
+    g.add(leg, arm);
+    limbs[side < 0 ? 'legL' : 'legR'] = leg;
+    limbs[side < 0 ? 'armL' : 'armR'] = arm;
+  }
+  g.add(torso, head, pack);
+  g.userData = { ...limbs, bob: 0 };
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+const walker = makeWalker();
+const walkerState = {
+  active: false, x: 0, y: 0, z: 0, yaw: 0, speed: 0, lookPitch: 0,
+  carS: 0, carT: 0, carYaw: 0, carY: 0, dragging: false,
+};
+const walkInput = { fwd: 0, strafe: 0, look: 0, sprint: false };
+
 /* ---------- game state & input ---------- */
 const state = {
   s: 0, t: 0, speed: 0, yaw: 0, running: false,
   camMode: 0, vehicle: 0, autoMode: 0, muted: false, offroad: false,
-  throttle: 0, steer: 0, shake: 0, collisions: 0, cruise: null,
+  throttle: 0, steer: 0, shake: 0, collisions: 0, cruise: null, onFoot: false,
 };
 
 /* Weapon definitions are shared by the HUD and the firing system added in the
@@ -2450,6 +2496,10 @@ function trackKill() {
   ensureDaily();
   profile.totalKills++;
   profile.daily.kills++;
+  if (survival.active && openworld.data) {
+    openworld.data.stats.kills++;
+    advanceQuest('kills', 1);
+  }
   markProfile();
   claimDaily();
   syncProfileUI();
@@ -2488,14 +2538,38 @@ function updateProfileClocks(dt) {
    Nothing here runs in normal driving mode; P switches the whole layer on. */
 const OPENWORLD_KEY = 'quietroads.openworld.v1';
 const POI_TYPES = {
-  cache: { color: '#d2a13f', label: 'SUPPLY CACHE' },
-  garage: { color: '#d05a3a', label: 'GARAGE' },
-  camp: { color: '#5f9c7d', label: 'ABANDONED CAMP' },
-  wreck: { color: '#8a918e', label: 'CRASH SITE' },
-  bunker: { color: '#a45b8c', label: 'BUNKER' },
-  tower: { color: '#4f7f9a', label: 'LOOKOUT' },
+  cache: { color: '#d2a13f', label: 'SUPPLY CACHE', icon: '◆' },
+  garage: { color: '#d05a3a', label: 'GARAGE', icon: 'G' },
+  camp: { color: '#5f9c7d', label: 'SURVIVOR CAMP', icon: 'T' },
+  wreck: { color: '#8a918e', label: 'CRASH SITE', icon: 'X' },
+  bunker: { color: '#a45b8c', label: 'BUNKER', icon: 'B' },
+  tower: { color: '#4f7f9a', label: 'LOOKOUT', icon: '▲' },
+  shop: { color: '#d98b42', label: 'SHOP', icon: 'S' },
+  water: { color: '#4f8fa8', label: 'WATER TANK', icon: 'W' },
+  clinic: { color: '#c76b73', label: 'CLINIC', icon: '+' },
+  farm: { color: '#86a45a', label: 'FARMHOUSE', icon: 'F' },
+  checkpoint: { color: '#b0a05a', label: 'CHECKPOINT', icon: 'C' },
+  quarry: { color: '#7f8a8c', label: 'QUARRY', icon: 'Q' },
 };
-const POI_BAG = ['cache', 'cache', 'garage', 'camp', 'wreck', 'bunker', 'tower'];
+const POI_BAG = [
+  'cache', 'cache', 'cache', 'garage', 'garage', 'camp', 'wreck', 'wreck',
+  'bunker', 'tower', 'shop', 'shop', 'water', 'water',
+  'clinic', 'farm', 'checkpoint', 'quarry',
+];
+const CAMP_UPGRADES = [
+  { key: 'water', label: 'WATER COLLECTOR', cost: 6 },
+  { key: 'garden', label: 'GARDEN', cost: 10 },
+  { key: 'workshop', label: 'WORKSHOP', cost: 14 },
+];
+const SURVIVAL_QUESTS = [
+  { kind: 'SCAVENGE', text: 'Search 3 landmarks', need: 3, metric: 'pois', xp: 90 },
+  { kind: 'SUPPLIES', text: 'Collect 10 scrap', need: 10, metric: 'scrap', xp: 110 },
+  { kind: 'CRAFT', text: 'Craft 3 items', need: 3, metric: 'crafted', xp: 120 },
+  { kind: 'BASE', text: 'Build and rest at a camp', need: 1, metric: 'rests', xp: 150 },
+  { kind: 'DEFEND', text: 'Down 3 raiders', need: 3, metric: 'kills', xp: 180 },
+  { kind: 'EXPLORE', text: 'Search a bunker or lookout', need: 1, metric: 'deep', xp: 200 },
+  { kind: 'UPGRADE', text: 'Install 2 gear upgrades', need: 2, metric: 'upgrades', xp: 220 },
+];
 const RECIPES = {
   fuelCan: { scrap: 3, label: 'FUEL CAN' },
   repairKit: { scrap: 4, label: 'REPAIR KIT' },
@@ -2508,6 +2582,7 @@ const GEAR_UPGRADES = {
   weapon: { scrap: 11, label: 'WEAPON UPGRADE' },
 };
 const poiBaseMat = new THREE.MeshStandardMaterial({ color: 0x4a4f4d, roughness: 0.92 });
+const poiLightMat = new THREE.MeshStandardMaterial({ color: 0xc8c9bd, roughness: 0.86 });
 const poiAccentMats = Object.fromEntries(Object.entries(POI_TYPES).map(([key, info]) => [
   key, new THREE.MeshStandardMaterial({
     color: new THREE.Color(info.color), roughness: 0.55, metalness: 0.18,
@@ -2522,6 +2597,7 @@ const poiGlowMats = Object.fromEntries(Object.entries(POI_TYPES).map(([key, info
 const openworld = {
   data: null, dirty: false, saveClock: 0, uiClock: 0, posClock: 0,
   poiChunks: new Map(), campMesh: null, near: null, packOpen: false,
+  guideHidden: false, recovered: false, saveError: false, lastSavedAt: 0,
 };
 
 function worldKey() { return `${worldSeed}-W${worldIndex}-R${roadStyleIndex}`; }
@@ -2529,36 +2605,97 @@ function freshWorld(key) {
   return {
     version: 1, key, clock: 6 * 60, day: 1, fuel: 100, condition: 100,
     needs: { hunger: 100, thirst: 100, warmth: 100, health: 100 },
-    inventory: { food: 2, water: 2, scrap: 0, fuelCan: 0, repairKit: 0, bandage: 0 },
-    gear: { tank: 0, armour: 0, tyres: 0, weapon: 0 },
-    stats: { pois: 0, camps: 0, raids: 0, nights: 0 },
-    poi: {}, camp: null, pos: null,
+    inventory: {
+      food: 4, water: 4, scrap: 6, fuelCan: 1, repairKit: 1, bandage: 1, core: 0,
+    },
+    gear: { tank: 0, armour: 0, tyres: 0, weapon: 0, tier: 1 },
+    stats: {
+      pois: 0, camps: 0, raids: 0, nights: 0, crafted: 0, rests: 0,
+      kills: 0, deep: 0, upgrades: 0, scrapFound: 0, walked: 0, objectives: 0,
+    },
+    quest: { kind: 'SCAVENGE', progress: 0, target: 3, xp: 90, scrap: 6, step: 0, done: false, core: 0 },
+    campBuild: { water: 0, garden: 0, workshop: 0 },
+    flags: { tutorial: 0, firstRaid: false },
+    poi: {}, camp: null,
+    pos: {
+      s: 0, t: 0, onFoot: false, carS: 0, carT: 0, carYaw: 0,
+      x: 0, y: 0, z: 0, yaw: 0,
+    },
   };
+}
+function safeNumber(value, fallback, min, max) {
+  return Number.isFinite(value) ? clamp(value, min, max) : fallback;
+}
+function safeObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+function sanitizeWorld(raw, key) {
+  const base = freshWorld(key);
+  if (!raw || raw.version !== 1) {
+    if (raw) openworld.recovered = true;
+    return base;
+  }
+  const needs = safeObject(raw.needs), inv = safeObject(raw.inventory);
+  const gear = safeObject(raw.gear), stats = safeObject(raw.stats);
+  const pos = safeObject(raw.pos), quest = safeObject(raw.quest);
+  const build = safeObject(raw.campBuild), flags = safeObject(raw.flags);
+  for (const k of Object.keys(base.needs)) base.needs[k] = safeNumber(needs[k], 100, 0, 100);
+  for (const k of Object.keys(base.inventory)) base.inventory[k] = safeNumber(inv[k], base.inventory[k], 0, 9999);
+  for (const k of ['tank', 'armour', 'tyres', 'weapon']) {
+    base.gear[k] = Math.floor(safeNumber(gear[k], 0, 0, 3));
+  }
+  base.gear.tier = Math.floor(safeNumber(gear.tier, 1, 1, 4));
+  for (const k of Object.keys(base.stats)) base.stats[k] = safeNumber(stats[k], 0, 0, 1000000);
+  base.clock = safeNumber(raw.clock, 360, 0, 1439);
+  base.day = Math.floor(safeNumber(raw.day, 1, 1, 9999));
+  base.fuel = safeNumber(raw.fuel, 100, 0, 260);
+  base.condition = safeNumber(raw.condition, 100, 0, 100);
+  const poi = safeObject(raw.poi);
+  for (const [id, entry] of Object.entries(poi)) {
+    if (entry && Number.isFinite(entry.respawnS)) {
+      base.poi[id] = { respawnS: entry.respawnS, visits: Math.floor(safeNumber(entry.visits, 0, 0, 999)) };
+    } else openworld.recovered = true;
+  }
+  const camp = safeObject(raw.camp);
+  if (Number.isFinite(camp.s) && Number.isFinite(camp.d)) {
+    base.camp = {
+      s: camp.s, side: camp.side < 0 ? -1 : 1, d: safeNumber(camp.d, 40, 0, CFG.roamHalfWidth),
+    };
+  } else if (raw.camp) openworld.recovered = true;
+  for (const k of Object.keys(base.campBuild)) {
+    base.campBuild[k] = Math.floor(safeNumber(build[k], 0, 0, 3));
+  }
+  base.flags.tutorial = Math.floor(safeNumber(flags.tutorial, 0, 0, 8));
+  base.flags.firstRaid = !!flags.firstRaid;
+  base.quest.kind = typeof quest.kind === 'string' ? quest.kind.slice(0, 12) : base.quest.kind;
+  base.quest.progress = safeNumber(quest.progress, 0, 0, 100);
+  base.quest.target = safeNumber(quest.target, 3, 1, 100);
+  base.quest.xp = safeNumber(quest.xp, 90, 0, 9999);
+  base.quest.scrap = safeNumber(quest.scrap, 6, 0, 999);
+  base.quest.step = Math.floor(safeNumber(quest.step, 0, 0, 9999));
+  base.quest.done = !!quest.done;
+  base.quest.core = Math.floor(safeNumber(quest.core, 0, 0, 9));
+  for (const k of Object.keys(base.pos)) {
+    if (k === 'onFoot') base.pos[k] = !!pos[k];
+    else base.pos[k] = safeNumber(pos[k], base.pos[k], -1e7, 1e7);
+  }
+  if (!Number.isFinite(pos.carS) && Number.isFinite(pos.s)) base.pos.carS = pos.s;
+  if (!Number.isFinite(pos.carT) && Number.isFinite(pos.t)) base.pos.carT = pos.t;
+  base.pos.s = Math.max(0, base.pos.s);
+  base.pos.t = clamp(base.pos.t, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  base.pos.carS = Math.max(0, base.pos.carS);
+  base.pos.carT = clamp(base.pos.carT, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  return base;
 }
 function loadWorldForSeed() {
   const key = worldKey();
   let all = {};
-  try { all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}'); } catch (_) { /* private mode */ }
-  const base = freshWorld(key);
-  const saved = all[key];
-  if (saved && saved.version === 1) {
-    Object.assign(base.needs, saved.needs || {});
-    Object.assign(base.inventory, saved.inventory || {});
-    Object.assign(base.gear, saved.gear || {});
-    Object.assign(base.stats, saved.stats || {});
-    Object.assign(base.poi, saved.poi || {});
-    base.clock = Number(saved.clock) || base.clock;
-    base.day = Number(saved.day) || 1;
-    if (typeof saved.fuel === 'number') base.fuel = clamp(saved.fuel, 0, 240);
-    if (typeof saved.condition === 'number') base.condition = clamp(saved.condition, 0, 100);
-    base.camp = saved.camp || null;
-    base.pos = saved.pos || null;
-    for (const k of Object.keys(base.needs)) base.needs[k] = clamp(base.needs[k], 0, 100);
-    for (const k of Object.keys(base.inventory)) base.inventory[k] = Math.max(0, Math.floor(base.inventory[k] || 0));
-    for (const k of Object.keys(base.gear)) base.gear[k] = clamp(Math.floor(base.gear[k] || 0), 0, 3);
-  }
+  try { all = safeObject(JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}')); } catch (_) { /* private mode */ }
+  openworld.recovered = false;
+  const base = sanitizeWorld(all[key], key);
   openworld.data = base;
   openworld.near = null;
+  if (openworld.recovered) openworld.dirty = true;
   if (survival.active) {
     survival.maxFuel = maxFuel();
     survival.fuel = clamp(base.fuel, 0, survival.maxFuel);
@@ -2569,14 +2706,35 @@ function loadWorldForSeed() {
   syncCampMesh();
   return base;
 }
-function markWorld() { openworld.dirty = true; }
+function markWorld() {
+  openworld.dirty = true;
+  openworld.saveClock = 0;
+  syncSaveIndicator();
+}
+function saveWorld() { openworld.saveClock = 0; flushWorld(); }
 function flushWorld() {
   if (!openworld.dirty || !openworld.data) return;
   let all = {};
-  try { all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}'); } catch (_) { /* private mode */ }
+  try { all = safeObject(JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}')); } catch (_) { /* private mode */ }
   all[openworld.data.key] = openworld.data;
-  try { localStorage.setItem(OPENWORLD_KEY, JSON.stringify(all)); } catch (_) { /* private mode */ }
-  openworld.dirty = false;
+  try {
+    localStorage.setItem(OPENWORLD_KEY, JSON.stringify(all));
+    openworld.dirty = false;
+    openworld.saveError = false;
+    openworld.lastSavedAt = performance.now();
+  } catch (_) {
+    openworld.saveError = true;
+  }
+  syncSaveIndicator();
+}
+function syncSaveIndicator() {
+  const el = $('save-status');
+  if (!el) return;
+  el.classList.toggle('error', openworld.saveError);
+  el.textContent = openworld.saveError ? 'SAVE FAILED · RETRY'
+    : openworld.dirty ? 'SAVING…'
+      : openworld.recovered ? 'SAVE REPAIRED'
+        : openworld.lastSavedAt ? 'SAVED' : 'SAVE READY';
 }
 function maxFuel() { return 100 + (survival.level - 1) * 8 + (openworld.data?.gear.tank || 0) * 25; }
 function clockText(minutes) {
@@ -2587,11 +2745,17 @@ function isNight() {
   const m = (openworld.data?.clock || 0) % 1440;
   return m >= 1200 || m < 360;
 }
+function actorPosition() { return walkerState.active ? walker.position : car.position; }
+function playerPosition() { return actorPosition(); }
+function actorHeading() {
+  return walkerState.active ? walkerState.yaw : headingAt(state.s) + state.yaw;
+}
 function nearCamp() {
   const camp = openworld.data?.camp;
   if (!camp) return false;
   const p = sidePoint(camp.s, camp.side, camp.d);
-  return Math.hypot(car.position.x - p.x, car.position.z - p.z) < 24;
+  const actor = actorPosition();
+  return Math.hypot(actor.x - p.x, actor.z - p.z) < 26;
 }
 function syncCampMesh() {
   if (openworld.campMesh) {
@@ -2616,6 +2780,26 @@ function syncCampMesh() {
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.25;
   group.add(base, tent, pole, flag, ring);
+  const build = openworld.data?.campBuild || {};
+  if (build.water) {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 2.4, 10), poiAccentMats.water);
+    tank.position.set(-5, 1.4, 0);
+    group.add(tank);
+  }
+  if (build.garden) {
+    for (let i = -1; i <= 1; i++) {
+      const planter = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.4, 3.2), poiAccentMats.farm);
+      planter.position.set(-5 + i * 1.7, 0.3, 4);
+      group.add(planter);
+    }
+  }
+  if (build.workshop) {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.4, 1.4), poiAccentMats.garage);
+    bench.position.set(5.4, 1.0, 2.4);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), poiGlowMats.garage);
+    lamp.position.set(5.4, 2.6, 2.4);
+    group.add(bench, lamp);
+  }
   group.position.set(p.x, groundY(p.x, p.z, p.y, camp.d), p.z);
   scene.add(group);
   openworld.campMesh = group;
@@ -2623,35 +2807,44 @@ function syncCampMesh() {
 function updateWorldClocks(dt) {
   openworld.saveClock += dt;
   openworld.uiClock += dt;
-  if (openworld.saveClock > 5) { flushWorld(); openworld.saveClock = 0; }
-  if (openworld.uiClock > 0.25) { syncOpenWorldUI(); openworld.uiClock = 0; }
+  if (openworld.saveClock > 2.5) { flushWorld(); openworld.saveClock = 0; }
+  if (openworld.uiClock > 0.25) {
+    syncOpenWorldUI();
+    syncSaveIndicator();
+    openworld.uiClock = 0;
+  }
 }
 function updateOpenWorld(dt) {
   if (!survival.active || !openworld.data) return;
   const d = openworld.data;
+  if (d.flags.tutorial === 0 && (Math.abs(state.s) > 16 || d.stats.walked > 4)) {
+    advanceTutorial('start');
+  }
   const night = isNight();
   const safe = nearCamp();
-  const speedAbs = Math.abs(state.speed);
   const clockBefore = d.clock;
-  const clockNext = d.clock + dt * 6;
+  const clockNext = d.clock + dt * 4;
   d.clock = clockNext % 1440;
   if (clockNext >= 1440) {
     d.day++;
     markWorld();
+    advanceQuest('dawn', 1);
     toast(`DAY ${d.day} · DAWN`);
   } else if (Math.floor(clockBefore / 60) !== Math.floor(d.clock / 60)) {
-    if (isNight()) { d.stats.nights++; toast('NIGHTFALL · GET WARM'); }
+    if (isNight()) { d.stats.nights++; toast('NIGHTFALL · CAMP FIRE WARMTH'); }
     else toast('DAWN · THE ROAD OPENS UP');
   }
-  d.needs.hunger = clamp(d.needs.hunger - dt * 0.16, 0, 100);
-  d.needs.thirst = clamp(d.needs.thirst - dt * 0.24, 0, 100);
+  d.needs.hunger = clamp(d.needs.hunger - dt * 0.08, 0, 100);
+  d.needs.thirst = clamp(d.needs.thirst - dt * 0.12, 0, 100);
   d.needs.warmth = clamp(
-    d.needs.warmth + dt * (night ? (safe ? 0.75 : -0.32) : 0.22), 0, 100
+    d.needs.warmth + dt * (night ? (safe ? 0.8 : -0.18) : 0.25), 0, 100
   );
+  if (safe && d.campBuild.water) d.needs.thirst = clamp(d.needs.thirst + dt * 0.16, 0, 100);
+  if (safe && d.campBuild.garden) d.needs.hunger = clamp(d.needs.hunger + dt * 0.12, 0, 100);
   let health = combat.health;
-  if (d.needs.hunger <= 0 || d.needs.thirst <= 0) health -= dt * 1.3;
-  if (d.needs.warmth <= 0) health -= dt * 0.9;
-  if (safe && d.needs.hunger > 20 && d.needs.thirst > 20) health += dt * 1.4;
+  if (d.needs.hunger <= 0 || d.needs.thirst <= 0) health -= dt * 0.5;
+  if (d.needs.warmth <= 0) health -= dt * 0.4;
+  if (safe && d.needs.hunger > 20 && d.needs.thirst > 20) health += dt * 0.8;
   health = clamp(health, 0, 100);
   d.needs.health = health;
   combat.health = health;
@@ -2659,8 +2852,7 @@ function updateOpenWorld(dt) {
 
   for (const chunk of openworld.poiChunks.values()) {
     for (const poi of chunk) {
-      if (!poi.looted) continue;
-      if (state.s < poi.respawnS) continue;
+      if (!poi.looted || state.s < poi.respawnS) continue;
       delete d.poi[poi.id];
       poi.looted = false;
       poi.respawnS = 0;
@@ -2669,27 +2861,44 @@ function updateOpenWorld(dt) {
     }
   }
 
+  const actor = actorPosition();
   let best = null, bestDist = Infinity;
   for (const chunk of openworld.poiChunks.values()) {
     for (const poi of chunk) {
       if (poi.looted) continue;
-      const dist = Math.hypot(car.position.x - poi.mesh.position.x, car.position.z - poi.mesh.position.z);
-      if (dist < 18 && dist < bestDist) { best = poi; bestDist = dist; }
+      const dist = Math.hypot(actor.x - poi.mesh.position.x, actor.z - poi.mesh.position.z);
+      const range = walkerState.active ? poi.radius + 8 : 24;
+      if (dist < range && dist < bestDist) { best = poi; bestDist = dist; }
     }
   }
   openworld.near = best ? { kind: 'poi', poi: best } : safe ? { kind: 'camp' } : null;
+  if (openworld.near?.kind === 'poi' &&
+      Math.hypot(actor.x - car.position.x, actor.z - car.position.z) < 5 && !walkerState.active) {
+    openworld.near.carAlsoClose = true;
+  }
 
   openworld.posClock += dt;
-  if (openworld.posClock > 2) {
+  if (openworld.posClock > 1.5) {
     openworld.posClock = 0;
-    d.pos = { s: state.s, t: state.t };
+    savePlayerPosition();
     d.fuel = survival.fuel;
     d.condition = survival.condition;
     markWorld();
   }
 }
+function savePlayerPosition() {
+  const d = openworld.data;
+  if (!d) return;
+  d.pos = {
+    s: state.s, t: state.t, onFoot: walkerState.active,
+    carS: walkerState.carS || state.s, carT: walkerState.carT || state.t,
+    carYaw: walkerState.carYaw || state.yaw,
+    x: walkerState.x, y: walkerState.y, z: walkerState.z, yaw: walkerState.yaw,
+  };
+}
 function refreshPoi(poi) {
   poi.halo.visible = !poi.looted;
+  if (poi.cue) poi.cue.visible = !poi.looted;
   poi.mesh.scale.setScalar(poi.looted ? 0.86 : 1);
 }
 function clearPoiChunk(index) {
@@ -2705,60 +2914,118 @@ function buildPoiChunk(group, index) {
   const rand = mulberry((index * 15485863 + 48271 + hashSeed(worldSeed)) >>> 0);
   const start = index * CFG.chunkLength;
   const items = [];
-  let count = rand() > 0.52 ? 1 : 0;
-  if (rand() > 0.88) count = 2;
+  const count = 2 + Math.floor(rand() * 3);
   for (let i = 0; i < count; i++) {
     const type = POI_BAG[Math.floor(rand() * POI_BAG.length)];
-    const s = start + 35 + rand() * 175;
+    const s = start + 24 + i * ((CFG.chunkLength - 52) / count) + rand() * 16;
     const side = rand() < 0.5 ? -1 : 1;
-    const d = 26 + rand() * rand() * (CFG.roamHalfWidth - 48);
+    const d = i === 0 ? 8 + rand() * 12
+      : 16 + rand() * rand() * Math.min(112, CFG.roamHalfWidth - 42);
     const id = `${index}-${type}-${i}`;
+    const tier = Math.min(4, 1 + Math.floor(rand() * 3) +
+      (type === 'bunker' || type === 'tower' || type === 'checkpoint' ? 1 : 0));
     const p = sidePoint(s, side, d);
     const y = groundY(p.x, p.z, p.y, d);
     const node = new THREE.Group();
-    const platform = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 0.35, 10), poiBaseMat);
+    const platform = new THREE.Mesh(new THREE.CylinderGeometry(7.4, 7.4, 0.35, 10), poiBaseMat);
     platform.position.y = 0.18;
     node.add(platform);
-    if (type === 'cache' || type === 'wreck') {
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 2.6), poiAccentMats[type]);
-      crate.position.y = 1.3;
-      node.add(crate);
-      if (type === 'wreck') {
-        const shell = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.5, 2.8), poiBaseMat);
-        shell.position.set(2.6, 0.9, 1.4);
-        shell.rotation.y = 0.4;
-        node.add(shell);
-      }
+    const accent = poiAccentMats[type];
+    const box = (w, h, depth, x, height, z, mat = accent, ry = 0) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), mat);
+      mesh.position.set(x, height, z);
+      mesh.rotation.y = ry;
+      mesh.castShadow = true;
+      node.add(mesh);
+      return mesh;
+    };
+    const cyl = (r, h, x, height, z, mat = accent, seg = 10) => {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat);
+      mesh.position.set(x, height, z);
+      mesh.castShadow = true;
+      node.add(mesh);
+      return mesh;
+    };
+    if (type === 'cache') {
+      box(3.4, 2.0, 2.6, 0, 1.2, 0);
+      box(1.8, 1.2, 1.6, 2.4, 0.8, 2.0, poiBaseMat, 0.5);
+      box(1.4, 1.0, 1.4, -2.5, 0.7, -1.8, poiBaseMat, -0.3);
+    } else if (type === 'wreck') {
+      box(5.4, 1.4, 2.8, 0, 0.9, 0, poiBaseMat, 0.4);
+      box(2.6, 0.9, 2.4, 2.8, 0.8, 1.6, accent, -0.5);
+      cyl(0.45, 0.3, -2.6, 0.45, 1.7, poiBaseMat);
     } else if (type === 'garage') {
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(7, 0.4, 5), poiAccentMats.garage);
-      canopy.position.y = 3.2;
-      const pump = new THREE.Mesh(new THREE.BoxGeometry(1, 2.2, 1), poiAccentMats.garage);
-      pump.position.set(-2, 1.4, 0);
-      node.add(canopy, pump);
-      for (const x of [-3, 3]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.2, 0.35), poiBaseMat);
-        post.position.set(x, 1.7, 0);
-        node.add(post);
-      }
+      box(7, 0.4, 5, 0, 3.2, 0);
+      box(1, 2.2, 1, -2, 1.4, 0);
+      box(3.6, 1.4, 1.8, 1.6, 0.9, 1.8, poiBaseMat);
+      for (const x of [-3, 3]) box(0.35, 3.2, 0.35, x, 1.7, 0, poiBaseMat);
     } else if (type === 'camp') {
-      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 3.8, 4), poiAccentMats.camp);
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 3.8, 4), accent);
       tent.position.y = 2;
       tent.rotation.y = Math.PI / 4;
+      tent.castShadow = true;
       node.add(tent);
+      cyl(2.0, 0.25, 3.6, 0.2, 2.6, poiBaseMat, 12);
+      box(1.6, 1.2, 1.2, -3.2, 0.7, 2.2, poiBaseMat, 0.4);
     } else if (type === 'bunker') {
-      const block = new THREE.Mesh(new THREE.BoxGeometry(6, 3, 5), poiAccentMats.bunker);
-      block.position.y = 1.5;
-      const hatch = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.4, 10), poiBaseMat);
-      hatch.position.y = 3.2;
-      node.add(block, hatch);
+      box(6, 3, 5, 0, 1.5, 0);
+      cyl(1.2, 0.4, 0, 3.2, 0, poiBaseMat);
+      box(0.25, 5, 0.25, 2.4, 5.2, 1.8, poiBaseMat);
+      box(1.4, 0.5, 1.4, 2.4, 7.6, 1.8, accent);
+    } else if (type === 'tower') {
+      cyl(0.22, 8, 0, 4, 0, poiBaseMat, 6);
+      box(4, 0.4, 4, 0, 7, 0);
+      box(2.8, 0.3, 0.3, 0, 8.6, 0, poiBaseMat);
+      box(0.18, 6.4, 0.18, 1.8, 3.4, 0, poiBaseMat);
+    } else if (type === 'shop') {
+      box(6, 3.4, 4.6, 0, 1.7, 0, poiLightMat);
+      box(6.6, 0.35, 2.2, 0, 2.9, -2.6);
+      box(2.6, 1.4, 0.3, 0, 1.5, -2.4, accent);
+      box(1.2, 1.0, 1.0, 2.0, 0.7, 3.4, poiBaseMat);
+    } else if (type === 'water') {
+      cyl(2.2, 4.2, 0, 2.3, 0, accent, 12);
+      cyl(0.3, 3.4, -3.0, 1.8, 0, poiBaseMat);
+      box(4.2, 0.3, 0.3, -1.5, 3.2, 0, poiBaseMat);
+      box(1.2, 0.8, 1.2, 3.2, 0.5, 1.4, poiBaseMat);
+    } else if (type === 'clinic') {
+      box(6.4, 3.2, 4.4, 0, 1.6, 0, poiLightMat);
+      box(1.8, 0.5, 0.25, 0, 2.2, -2.3, accent);
+      box(0.5, 1.8, 0.25, 0, 2.2, -2.3, accent);
+      box(1.0, 1.6, 1.0, 3.4, 0.9, 0.8, accent);
+    } else if (type === 'farm') {
+      box(7, 4, 5, 0, 2, 0, accent);
+      box(7.8, 0.4, 5.8, 0, 4.1, 0, poiBaseMat);
+      cyl(1.5, 6, 4.8, 3, 1.4, poiLightMat, 12);
+      box(1.6, 1.2, 1.4, -3.6, 0.7, 2.6, poiBaseMat);
+    } else if (type === 'checkpoint') {
+      box(0.5, 3.6, 0.5, -3.4, 1.8, 0, poiBaseMat);
+      box(8, 0.35, 0.35, 0, 3.2, 0, accent);
+      box(2.4, 2.0, 2.2, 4.4, 1.0, 1.6, poiLightMat);
+      box(1.2, 0.6, 0.3, -2.0, 1.4, -1.6, accent);
     } else {
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 8, 6), poiBaseMat);
-      mast.position.y = 4;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.4, 4), poiAccentMats.tower);
-      deck.position.y = 7;
-      node.add(mast, deck);
+      for (let r = 0; r < 4; r++) {
+        const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2 + rand() * 1.4, 0), r % 2 ? accent : poiBaseMat);
+        rock.position.set((rand() - 0.5) * 9, 0.9 + rand(), (rand() - 0.5) * 8);
+        rock.castShadow = true;
+        node.add(rock);
+      }
+      box(4.2, 1.6, 2.4, 2.4, 1.4, 2.0, poiBaseMat, 0.3);
+      box(0.4, 5, 0.4, -3.4, 2.5, -2.2, accent);
     }
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.15, 5, 24), poiGlowMats[type]);
+    const n = normalAt(s);
+    const cue = new THREE.Group();
+    cue.position.set(-n.x * side * 7.6, 0, -n.z * side * 7.6);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.14, 7, 6), poiBaseMat);
+    pole.position.y = 3.5;
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 0.16), accent);
+    sign.position.y = 6.6;
+    sign.rotation.y = Math.atan2(n.x * side, n.z * side);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), poiGlowMats[type]);
+    lamp.position.y = 7.4;
+    cue.add(pole, sign, lamp);
+    cue.userData.lamp = lamp;
+    node.add(cue);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.16, 5, 26), poiGlowMats[type]);
     halo.rotation.x = Math.PI / 2;
     halo.position.y = 0.3;
     node.add(halo);
@@ -2766,7 +3033,8 @@ function buildPoiChunk(group, index) {
     group.add(node);
     const saved = openworld.data?.poi[id];
     const poi = {
-      id, type, s, side, d, mesh: node, chunk: index, halo,
+      id, type, s, side, d, tier, radius: type === 'bunker' || type === 'tower' ? 14 : 12,
+      mesh: node, chunk: index, halo, cue, visits: saved?.visits || 0,
       looted: !!saved && state.s < saved.respawnS,
       respawnS: saved?.respawnS || 0,
     };
@@ -2775,97 +3043,159 @@ function buildPoiChunk(group, index) {
   }
   openworld.poiChunks.set(index, items);
 }
+function updatePoiCues(dt) {
+  if (!survival.active) return;
+  const t = performance.now() * 0.003;
+  for (const chunk of openworld.poiChunks.values()) {
+    for (const poi of chunk) {
+      if (poi.looted || !poi.cue) continue;
+      const lamp = poi.cue.userData.lamp;
+      if (lamp) lamp.scale.setScalar(0.88 + Math.sin(t + poi.s * 0.01) * 0.14);
+    }
+  }
+}
 function scavengeNearby() {
   if (!state.running || !survival.active) return;
   const near = openworld.near;
-  if (!near) { toast('SLOW DOWN NEAR A LANDMARK'); return; }
+  if (!near) {
+    toast(walkerState.active ? 'WALK UP TO A SIGNED LANDMARK' : 'STOP AT A SIGNED LANDMARK · F TO WALK');
+    return;
+  }
   if (near.kind === 'camp') { restAtCamp(); return; }
   const poi = near.poi;
   if (poi.looted) { toast('NOTHING LEFT HERE'); return; }
-  if (Math.abs(state.speed) > 8) { toast('STOP TO SCAVENGE'); return; }
+  if (!walkerState.active && Math.abs(state.speed) > 8) { toast('STOP TO SCAVENGE'); return; }
   const d = openworld.data;
-  const rand = mulberry((hashSeed(poi.id) + Math.floor(state.s) + 7919) >>> 0);
+  const deep = walkerState.active;
+  const rand = mulberry((hashSeed(poi.id) + poi.visits * 7919 + Math.floor(state.s)) >>> 0);
   const inv = d.inventory;
-  let xp = 22;
+  const tier = Math.min(4, poi.tier + (deep ? 1 : 0));
+  const loot = (key, min, spread) => {
+    const amount = min + Math.floor(rand() * spread) + (deep ? 1 : 0) + Math.floor((tier - 1) / 2);
+    inv[key] = (inv[key] || 0) + amount;
+    return amount;
+  };
+  let xp = 16 + tier * 6 + (deep ? 12 : 0);
+  let scrapGain = 0;
   let extra = '';
+  let deepSite = false;
   if (poi.type === 'cache') {
-    inv.food += 1 + Math.floor(rand() * 2);
-    inv.water += 1;
-    inv.scrap += 1 + Math.floor(rand() * 3);
-    xp = 26;
+    loot('food', 1, 2); loot('water', 1, 2);
+    scrapGain = loot('scrap', 2, 3);
   } else if (poi.type === 'garage') {
-    inv.fuelCan++;
-    inv.repairKit++;
-    inv.scrap += 1 + Math.floor(rand() * 2);
-    survival.fuel = Math.min(survival.maxFuel, survival.fuel + 20);
-    xp = 32;
+    loot('fuelCan', 1, 1); loot('repairKit', 1, 1);
+    scrapGain = loot('scrap', 1, 3);
+    survival.fuel = Math.min(survival.maxFuel, survival.fuel + (deep ? 32 : 18));
   } else if (poi.type === 'camp') {
-    inv.food += 2;
-    inv.water += 2;
-    inv.bandage++;
-    inv.scrap++;
-    xp = 28;
+    loot('food', 2, 2); loot('water', 2, 2); loot('bandage', 1, 1);
+    scrapGain = loot('scrap', 1, 2);
   } else if (poi.type === 'wreck') {
-    inv.scrap += 3 + Math.floor(rand() * 3);
-    if (rand() > 0.55) inv.repairKit++;
-    xp = 24;
+    scrapGain = loot('scrap', 3, 4);
+    if (rand() > 0.45) loot('repairKit', 1, 1);
   } else if (poi.type === 'bunker') {
-    inv.scrap += 4 + Math.floor(rand() * 3);
-    addAmmo(-1, 30);
+    scrapGain = loot('scrap', 4, 4);
+    if (deep || tier >= 3) loot('core', 1, 1);
+    addAmmo(-1, 30 + tier * 8);
     const upgrades = Object.keys(GEAR_UPGRADES);
     const upgrade = upgrades[Math.floor(rand() * upgrades.length)];
-    if (d.gear[upgrade] < 3) {
+    if (d.gear[upgrade] < 3 && (deep || rand() > 0.5)) {
       d.gear[upgrade]++;
       if (upgrade === 'tank') {
         survival.maxFuel = maxFuel();
         survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
       }
       extra = ` · ${GEAR_UPGRADES[upgrade].label}+`;
+      d.stats.upgrades++;
+      advanceQuest('upgrades', 1);
     }
     d.stats.raids++;
-    combat.waveTimer = Math.min(combat.waveTimer, 3);
-    toast('AMBUSH · RAIDERS INBOUND');
-    xp = 80;
+    deepSite = true;
+    if (!d.flags.firstRaid) {
+      d.flags.firstRaid = true;
+      combat.waveTimer = Math.min(combat.waveTimer, 12);
+      toast('AMBUSH WARNINGS ON · SEEK COVER');
+    } else toast('BUNKER ALARM · RAIDERS ALERTED');
+    xp += 34;
+  } else if (poi.type === 'tower' || poi.type === 'checkpoint') {
+    scrapGain = loot('scrap', 3, 3);
+    if (deep) loot('core', 1, 1);
+    addAmmo(-1, 20);
+    deepSite = true;
+    xp += 18;
+  } else if (poi.type === 'shop') {
+    loot('food', 2, 2); loot('water', 2, 2);
+    scrapGain = loot('scrap', 2, 3);
+  } else if (poi.type === 'water') {
+    loot('water', 3, 3); loot('bandage', 1, 1);
+    scrapGain = loot('scrap', 1, 2);
+  } else if (poi.type === 'clinic') {
+    loot('bandage', 2, 2); loot('food', 1, 1);
+    scrapGain = loot('scrap', 1, 2);
+  } else if (poi.type === 'farm') {
+    loot('food', 3, 3); loot('water', 2, 2);
+    scrapGain = loot('scrap', 2, 3);
   } else {
-    inv.scrap += 2;
-    addXp(18);
-    xp = 48;
+    scrapGain = loot('scrap', 4, 4);
+    loot('repairKit', 1, 1);
   }
-  d.poi[poi.id] = { respawnS: state.s + 2600 + Math.floor(rand() * 1600) };
+  d.poi[poi.id] = {
+    respawnS: state.s + 1800 + Math.floor(rand() * 1400), visits: poi.visits + 1,
+  };
+  poi.visits++;
   d.stats.pois++;
+  d.stats.scrapFound += scrapGain;
+  if (deepSite) d.stats.deep++;
+  advanceQuest('pois', 1);
+  advanceQuest('scrap', scrapGain);
+  if (deepSite) advanceQuest('deep', 1);
   poi.looted = true;
   poi.respawnS = d.poi[poi.id].respawnS;
   refreshPoi(poi);
+  advanceTutorial('loot');
   markWorld();
   addXp(xp);
+  saveWorld();
   syncOpenWorldUI();
   syncSurvivalUI();
-  toast(`${POI_TYPES[poi.type].label} SCAVENGE · +${xp} XP${extra}`);
+  toast(`${deep ? 'DEEP SEARCH · ' : ''}${POI_TYPES[poi.type].label} · +${scrapGain} SCRAP · +${xp} XP${extra}`);
 }
 function restAtCamp() {
   const d = openworld.data;
-  d.clock = (d.clock + 120) % 1440;
-  d.needs.hunger = clamp(d.needs.hunger - 10, 0, 100);
-  d.needs.thirst = clamp(d.needs.thirst - 12, 0, 100);
+  if (!survival.active || !d || !d.camp) return;
+  d.clock = (d.clock + 90) % 1440;
+  d.needs.hunger = clamp(d.needs.hunger - 6, 0, 100);
+  d.needs.thirst = clamp(d.needs.thirst - 8, 0, 100);
   d.needs.warmth = 100;
-  combat.health = clamp(combat.health + 35, 0, combat.maxHealth);
+  combat.health = clamp(combat.health + 55, 0, combat.maxHealth);
   d.needs.health = combat.health;
+  if (d.campBuild.garden) {
+    d.inventory.food += 2;
+    d.inventory.water += 1;
+  }
+  if (d.campBuild.water) d.inventory.water += 2;
+  d.stats.rests++;
+  advanceQuest('rests', 1);
+  advanceTutorial('camp');
   markWorld();
+  saveWorld();
   syncOpenWorldUI();
-  toast('RESTED AT CAMP · +2 HOURS');
+  syncSurvivalUI();
+  toast('RESTED · +90 MIN · HEALTH RESTORED');
 }
 function placeCamp() {
   const d = openworld.data;
   if (!survival.active || !d) return;
-  if (Math.abs(state.speed) > 6) { toast('STOP TO BUILD CAMP'); return; }
-  if (d.inventory.scrap < 5) { toast('CAMP NEEDS 5 SCRAP'); return; }
-  d.inventory.scrap -= 5;
+  if (!walkerState.active && Math.abs(state.speed) > 6) { toast('STOP TO BUILD CAMP'); return; }
+  if (d.inventory.scrap < 4) { toast('CAMP NEEDS 4 SCRAP'); return; }
+  d.inventory.scrap -= 4;
   d.camp = { s: state.s, side: Math.sign(state.t) || 1, d: Math.abs(state.t) };
   d.stats.camps++;
   syncCampMesh();
+  advanceTutorial('camp');
   markWorld();
+  saveWorld();
   syncOpenWorldUI();
-  toast('CAMP BUILT · SAFE ZONE');
+  toast('CAMP BUILT · REST WITH ENTER OR E');
 }
 function consumeItem(item) {
   const d = openworld.data;
@@ -2873,75 +3203,170 @@ function consumeItem(item) {
   if (!d.inventory[item] || d.inventory[item] <= 0) { toast('NONE LEFT'); return; }
   d.inventory[item]--;
   if (item === 'food') {
-    d.needs.hunger = clamp(d.needs.hunger + 34, 0, 100);
+    d.needs.hunger = clamp(d.needs.hunger + 45, 0, 100);
     toast('RATIONS EATEN');
   } else if (item === 'water') {
-    d.needs.thirst = clamp(d.needs.thirst + 42, 0, 100);
+    d.needs.thirst = clamp(d.needs.thirst + 50, 0, 100);
     toast('WATER DRUNK');
   } else if (item === 'bandage') {
-    combat.health = clamp(combat.health + 30, 0, combat.maxHealth);
+    combat.health = clamp(combat.health + 45, 0, combat.maxHealth);
     d.needs.health = combat.health;
     toast('WOUNDS BANDAGED');
   } else if (item === 'fuelCan') {
     survival.maxFuel = maxFuel();
-    survival.fuel = clamp(survival.fuel + 45, 0, survival.maxFuel);
+    survival.fuel = clamp(survival.fuel + 55, 0, survival.maxFuel);
     d.fuel = survival.fuel;
     toast('FUEL CAN USED');
   } else if (item === 'repairKit') {
-    survival.condition = clamp(survival.condition + 40, 0, 100);
+    survival.condition = clamp(survival.condition + 50, 0, 100);
     d.condition = survival.condition;
     toast('REPAIR KIT USED');
   }
+  advanceTutorial('consume');
+  savePlayerPosition();
   markWorld();
+  saveWorld();
   syncOpenWorldUI();
   syncSurvivalUI();
+}
+function craftCost(amount) {
+  const d = openworld.data;
+  return Math.max(1, amount - (d?.campBuild.workshop ? 1 : 0));
 }
 function craftItem(item) {
   const d = openworld.data;
   const recipe = RECIPES[item];
   if (!survival.active || !d || !recipe) return;
-  if (d.inventory.scrap < recipe.scrap) {
-    toast(`NEED ${recipe.scrap} SCRAP`);
+  const cost = craftCost(recipe.scrap);
+  if (d.inventory.scrap < cost) {
+    toast(`NEED ${cost} SCRAP`);
     return;
   }
-  d.inventory.scrap -= recipe.scrap;
+  d.inventory.scrap -= cost;
   d.inventory[item]++;
+  d.stats.crafted++;
+  advanceQuest('crafted', 1);
+  advanceTutorial('craft');
   markWorld();
+  saveWorld();
   syncOpenWorldUI();
   toast(`CRAFTED ${recipe.label}`);
+}
+function upgradeCost(amount) {
+  return craftCost(amount);
 }
 function upgradeGear(part) {
   const d = openworld.data;
   const spec = GEAR_UPGRADES[part];
   if (!survival.active || !d || !spec) return;
-  if (d.gear[part] >= 3) { toast(`${spec.label} MAXED`); return; }
-  if (d.inventory.scrap < spec.scrap) {
-    toast(`NEED ${spec.scrap} SCRAP`);
+  const cap = Math.min(3, d.gear.tier);
+  if (d.gear[part] >= cap) {
+    toast(cap < 3 ? `RAISE GEAR TIER FIRST · G${d.gear.tier}` : `${spec.label} MAXED`);
     return;
   }
-  d.inventory.scrap -= spec.scrap;
+  const cost = upgradeCost(spec.scrap + d.gear[part] * 2);
+  if (d.inventory.scrap < cost) {
+    toast(`NEED ${cost} SCRAP`);
+    return;
+  }
+  if (d.gear[part] >= 1 && d.inventory.core < 1) {
+    toast('NEED 1 TECH CORE · SEARCH BUNKERS');
+    return;
+  }
+  d.inventory.scrap -= cost;
+  if (d.gear[part] >= 1) d.inventory.core--;
   d.gear[part]++;
   if (part === 'tank') {
     survival.maxFuel = maxFuel();
     survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
   }
+  d.stats.upgrades++;
+  advanceQuest('upgrades', 1);
+  advanceTutorial('upgrade');
   markWorld();
+  saveWorld();
   syncOpenWorldUI();
   syncSurvivalUI();
-  toast(`${spec.label} ${d.gear[part]}/3`);
+  toast(`${spec.label} ${d.gear[part]}/3 · TIER ${d.gear.tier}`);
+}
+function upgradeGearTier() {
+  const d = openworld.data;
+  if (!survival.active || !d) return;
+  if (d.gear.tier >= 4) { toast('GEAR TIER MAXED'); return; }
+  const cost = 5 + d.gear.tier * 3;
+  if (d.inventory.core < 1 || d.inventory.scrap < cost) {
+    toast(`NEED 1 CORE + ${cost} SCRAP`);
+    return;
+  }
+  d.inventory.core--;
+  d.inventory.scrap -= cost;
+  d.gear.tier++;
+  d.stats.upgrades++;
+  advanceQuest('upgrades', 1);
+  markWorld();
+  saveWorld();
+  syncOpenWorldUI();
+  toast(`GEAR TIER ${d.gear.tier} · HIGHER UPGRADES UNLOCKED`);
+}
+function upgradeCamp(part) {
+  const d = openworld.data;
+  const spec = CAMP_UPGRADES.find((u) => u.key === part);
+  if (!survival.active || !d || !spec) return;
+  if (!d.camp) { toast('BUILD A CAMP FIRST · 7'); return; }
+  if (d.campBuild[part] >= 3) { toast(`${spec.label} MAXED`); return; }
+  const cost = spec.cost + d.campBuild[part] * 4;
+  if (d.inventory.scrap < cost) { toast(`NEED ${cost} SCRAP`); return; }
+  d.inventory.scrap -= cost;
+  d.campBuild[part]++;
+  syncCampMesh();
+  advanceTutorial('upgrade');
+  markWorld();
+  saveWorld();
+  syncOpenWorldUI();
+  toast(`${spec.label} ${d.campBuild[part]}/3`);
 }
 function applySavedPosition() {
   const pos = openworld.data?.pos;
   if (!pos) return;
-  state.s = Math.max(0, pos.s || 0);
-  state.t = clamp(pos.t || 0, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  walkerState.active = false;
+  walker.visible = false;
+  const carS = Math.max(0, Number.isFinite(pos.carS) ? pos.carS : pos.s);
+  const carT = clamp(Number.isFinite(pos.carT) ? pos.carT : pos.t, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  state.s = carS;
+  state.t = carT;
+  state.yaw = Number.isFinite(pos.carYaw) ? pos.carYaw : 0;
   state.speed = 0;
-  state.yaw = 0;
-  ensureChunks(state.s);
+  state.cruise = null;
+  ensureChunks(carS);
   updateCar(0);
+  walkerState.carS = carS;
+  walkerState.carT = carT;
+  walkerState.carYaw = state.yaw;
+  walkerState.carY = car.position.y;
+  if (pos.onFoot) {
+    state.s = Math.max(0, Number.isFinite(pos.s) ? pos.s : carS);
+    state.t = clamp(Number.isFinite(pos.t) ? pos.t : carT, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+    state.yaw = 0;
+    const derived = sidePoint(state.s, Math.sign(state.t) || 1, Math.abs(state.t));
+    const hasWorld = Number.isFinite(pos.x) && Number.isFinite(pos.z) && (pos.x !== 0 || pos.z !== 0);
+    walkerState.x = hasWorld ? pos.x : derived.x;
+    walkerState.z = hasWorld ? pos.z : derived.z;
+    walkerState.y = hasWorld && Number.isFinite(pos.y) ? pos.y
+      : groundY(derived.x, derived.z, derived.y, Math.abs(state.t));
+    walkerState.yaw = Number.isFinite(pos.yaw) ? pos.yaw : headingAt(state.s);
+    walkerState.active = true;
+    walker.visible = true;
+    ensureChunks(state.s);
+    walker.position.set(walkerState.x, walkerState.y, walkerState.z);
+    walker.rotation.y = walkerState.yaw;
+  }
   setCamInstant();
 }
 function resetWorldState() {
+  if (walkerState.active) enterVehicle(true);
+  state.s = 0; state.t = 0; state.speed = 0; state.yaw = 0;
+  ensureChunks(0);
+  updateCar(0);
   try {
     const all = JSON.parse(localStorage.getItem(OPENWORLD_KEY) || '{}');
     delete all[worldKey()];
@@ -2950,20 +3375,97 @@ function resetWorldState() {
   openworld.data = freshWorld(worldKey());
   openworld.near = null;
   openworld.packOpen = false;
+  openworld.guideHidden = false;
+  openworld.recovered = false;
   survival.maxFuel = maxFuel();
   survival.fuel = survival.maxFuel;
   survival.condition = 100;
   combat.health = combat.maxHealth;
-  openworld.dirty = true;
+  markWorld();
+  saveWorld();
   syncCampMesh();
   syncOpenWorldUI();
   syncSurvivalUI();
   toast('SURVIVAL WORLD RESET');
 }
+const QUEST_METRIC = {
+  SCAVENGE: 'pois', SUPPLIES: 'scrap', CRAFT: 'crafted', BASE: 'rests',
+  DEFEND: 'kills', EXPLORE: 'deep', UPGRADE: 'upgrades',
+};
+const TUTORIAL_STEPS = [
+  { id: 'start', title: 'WELCOME TO THE ROAD', text: 'Drive to a signed landmark, stop, then press E or Enter to search it. Press F to get out and walk for a deeper search.' },
+  { id: 'loot', title: 'GOOD FIND', text: 'Scrap crafts supplies. Eat, drink and build a camp with 7. Press Tab to open the pack.' },
+  { id: 'camp', title: 'SAFE BASE', text: 'Rest at your camp with E or Enter. Use the pack to add water, a garden and a workshop.' },
+  { id: 'craft', title: 'SUPPLY CHAIN', text: 'Craft fuel cans and repair kits from scrap. Workshops make every craft cheaper.' },
+  { id: 'consume', title: 'STAY STEADY', text: 'Needs drain slowly, but thirst runs first. Watch the HUD and keep a water bottle ready.' },
+  { id: 'upgrade', title: 'GEAR PROGRESSION', text: 'Search bunkers and towers for tech cores. Raise gear tier, then install tank, tyres, armour and weapon upgrades.' },
+];
+function questDef(kind) { return SURVIVAL_QUESTS.find((q) => q.kind === kind) || SURVIVAL_QUESTS[0]; }
+function questMetric(d) { return QUEST_METRIC[d.quest.kind] || 'pois'; }
+function startQuest() {
+  const d = openworld.data;
+  if (!d) return;
+  const def = SURVIVAL_QUESTS[d.quest.step % SURVIVAL_QUESTS.length];
+  const waves = Math.floor(d.quest.step / SURVIVAL_QUESTS.length);
+  d.quest = {
+    kind: def.kind, progress: 0, target: def.need + waves,
+    xp: def.xp + waves * 40, scrap: 4 + waves * 2, step: d.quest.step + 1,
+    done: false, core: waves > 0 ? 1 : 0,
+  };
+  markWorld();
+  syncOpenWorldUI();
+}
+function completeQuest() {
+  const d = openworld.data;
+  if (!d || d.quest.done) return;
+  const q = d.quest;
+  q.done = true;
+  d.inventory.scrap += q.scrap;
+  if (q.core) d.inventory.core += q.core;
+  d.stats.objectives++;
+  addXp(q.xp);
+  toast(`OBJECTIVE COMPLETE · +${q.xp} XP · +${q.scrap} SCRAP${q.core ? ' · +1 CORE' : ''}`);
+  saveWorld();
+  startQuest();
+}
+function advanceQuest(metric, amount = 1) {
+  const d = openworld.data;
+  if (!survival.active || !d || d.quest.done || questMetric(d) !== metric) return;
+  d.quest.progress = Math.min(d.quest.target, d.quest.progress + amount);
+  if (d.quest.progress >= d.quest.target) completeQuest();
+  else { markWorld(); syncOpenWorldUI(); }
+}
+function advanceTutorial(id) {
+  const d = openworld.data;
+  if (!d || d.flags.tutorial >= TUTORIAL_STEPS.length) return;
+  if (TUTORIAL_STEPS[d.flags.tutorial].id !== id) return;
+  d.flags.tutorial++;
+  markWorld();
+  syncGuideUI();
+}
+function toggleGuide() {
+  if (!survival.active) return;
+  openworld.guideHidden = !openworld.guideHidden;
+  syncGuideUI();
+}
+function syncGuideUI() {
+  const guide = $('ow-guide');
+  if (!guide) return;
+  const d = openworld.data;
+  const show = survival.active && !openworld.guideHidden && d &&
+    d.flags.tutorial < TUTORIAL_STEPS.length;
+  guide.classList.toggle('ui-hidden', !show);
+  if (!show) return;
+  const step = TUTORIAL_STEPS[d.flags.tutorial];
+  $('ow-guide-title').textContent = `${d.flags.tutorial + 1}/${TUTORIAL_STEPS.length} · ${step.title}`;
+  $('ow-guide-text').textContent = step.text;
+}
 function syncOpenWorldUI() {
   const d = openworld.data;
   document.body.classList.toggle('survival-on', survival.active);
+  document.body.classList.toggle('walker-on', survival.active && walkerState.active);
   $('surv-pack').classList.toggle('ui-hidden', !survival.active || !openworld.packOpen);
+  syncGuideUI();
   if (!d) return;
   const need = (name, valEl, barEl) => {
     const v = Math.round(d.needs[name]);
@@ -2974,6 +3476,13 @@ function syncOpenWorldUI() {
   need('thirst', 'thirst-val', 'thirst-bar');
   need('warmth', 'warmth-val', 'warmth-bar');
   $('surv-clock').textContent = `DAY ${d.day} · ${clockText(d.clock)}${isNight() ? ' NIGHT' : ''}`;
+  syncSaveIndicator();
+  const q = d.quest;
+  const qdef = questDef(q.kind);
+  const qtext = `${q.kind} ${Math.floor(q.progress)}/${Math.floor(q.target)}`;
+  $('ow-quest').textContent = `OBJECTIVE · ${qtext} · +${q.xp} XP`;
+  $('ow-quest-bar').style.width = `${clamp(q.progress / q.target * 100, 0, 100)}%`;
+  $('ow-quest-pack').textContent = `OBJECTIVE · ${qdef.text} · ${qtext} · +${q.xp} XP${q.core ? ' · +1 CORE' : ''}`;
   const inv = d.inventory;
   $('ow-food').textContent = inv.food;
   $('ow-water').textContent = inv.water;
@@ -2981,20 +3490,25 @@ function syncOpenWorldUI() {
   $('ow-fuel-can').textContent = inv.fuelCan;
   $('ow-repair-kit').textContent = inv.repairKit;
   $('ow-bandage').textContent = inv.bandage;
-  $('ow-gear').textContent = `TANK ${d.gear.tank} · TYRES ${d.gear.tyres} · ARMOUR ${d.gear.armour} · WEAPON ${d.gear.weapon}`;
-  $('ow-stats').textContent = `SITES ${d.stats.pois} · CAMPS ${d.stats.camps} · RAIDS ${d.stats.raids} · NIGHTS ${d.stats.nights}`;
+  $('ow-core').textContent = inv.core;
+  $('ow-gear').textContent = `TIER ${d.gear.tier} · TANK ${d.gear.tank} · TYRES ${d.gear.tyres} · ARMOUR ${d.gear.armour} · WEAPON ${d.gear.weapon}`;
+  $('ow-camp').textContent = `CAMP · WATER ${d.campBuild.water} · GARDEN ${d.campBuild.garden} · WORKSHOP ${d.campBuild.workshop}`;
+  $('ow-stats').textContent = `SITES ${d.stats.pois} · CAMPS ${d.stats.camps} · RAIDS ${d.stats.raids} · NIGHTS ${d.stats.nights} · OBJECTIVES ${d.stats.objectives}`;
   $('ow-clock').textContent = `${clockText(d.clock)} · DAY ${d.day}`;
   $('ow-clock-val').textContent = clockText(d.clock);
-  let objective = 'SCAVENGE LANDMARKS FOR SUPPLIES';
-  if (d.needs.thirst < 35) objective = 'FIND WATER · 5 DRINK';
-  else if (d.needs.hunger < 35) objective = 'FIND FOOD · 4 EAT';
-  else if (isNight() && d.needs.warmth < 45 && !d.camp) objective = 'BUILD A CAMP · 7';
-  else if (!d.camp && inv.scrap >= 5) objective = 'BUILD A CAMP · 7';
+  let objective = qdef.text;
+  if (d.needs.thirst < 30) objective = 'THIRST LOW · 5 DRINK OR FIND WATER';
+  else if (d.needs.hunger < 30) objective = 'HUNGER LOW · 4 EAT OR FIND FOOD';
+  else if (isNight() && d.needs.warmth < 45 && !d.camp) objective = 'COLD NIGHT · BUILD A CAMP · 7';
+  else if (!d.camp && inv.scrap >= 4) objective = 'BUILD A CAMP · 7';
   $('surv-objective').textContent = objective;
   const prompt = $('surv-prompt');
-  if (openworld.near?.kind === 'camp') prompt.textContent = 'ENTER · REST AT CAMP';
-  else if (openworld.near?.kind === 'poi' && Math.abs(state.speed) <= 8) {
-    prompt.textContent = `ENTER · SCAVENGE ${POI_TYPES[openworld.near.poi.type].label}`;
+  const nearCar = Math.hypot(actorPosition().x - car.position.x, actorPosition().z - car.position.z) < 7;
+  if (walkerState.active && nearCar) prompt.textContent = 'F · DRIVE';
+  else if (openworld.near?.kind === 'camp') prompt.textContent = 'E / ENTER · REST AT CAMP';
+  else if (openworld.near?.kind === 'poi' && (walkerState.active || Math.abs(state.speed) <= 8)) {
+    const poi = openworld.near.poi;
+    prompt.textContent = `${walkerState.active ? 'E / ENTER · DEEP SEARCH' : 'ENTER · QUICK SCAVENGE'} · ${POI_TYPES[poi.type].label}`;
   } else prompt.textContent = '';
   prompt.classList.toggle('show', !!prompt.textContent);
 }
@@ -3316,7 +3830,7 @@ function onCombatDeath() {
   if (speedControl) speedControl.value = '0';
   if (speedTargetEl) speedTargetEl.textContent = 'OFF';
   for (const e of [...combat.enemies]) {
-    if (e.wave || e.mesh.position.distanceTo(car.position) < 120) removeEnemy(e);
+    if (e.wave || e.mesh.position.distanceTo(actorPosition()) < 120) removeEnemy(e);
   }
   combat.waveActive = false;
   combat.waveTimer = 6;
@@ -3335,7 +3849,7 @@ function respawnPlayer() {
   WEAPONS.forEach((w, i) => {
     combat.reserve[i] = Math.floor(combat.reserve[i] * 0.65);
   });
-  if (survival.active) survival.condition = Math.max(10, survival.condition - 12);
+  if (survival.active) survival.condition = Math.max(10, survival.condition - (combat.sandbox ? 12 : 4));
   combat.health = combat.maxHealth;
   combat.armour = 0;
   combat.reloading = false;
@@ -3635,7 +4149,7 @@ function updateCombatLoot(dt) {
     loot.mesh.rotation.y += dt * 2.2;
     loot.mesh.rotation.x += dt * 0.7;
     loot.mesh.position.y = loot.baseY + Math.sin(loot.clock * 3.2) * 0.10;
-    const collected = loot.clock > loot.pickupDelay && car.position.distanceTo(loot.mesh.position) < 5.5;
+    const collected = loot.clock > loot.pickupDelay && actorPosition().distanceTo(loot.mesh.position) < 5.5;
     if (collected) collectLoot(loot);
     if (collected || loot.life <= 0) removeLoot(loot);
   }
@@ -3844,6 +4358,15 @@ function combatRaycast(origin, dir, far, allow = null, ignore = null) {
 }
 
 function muzzlePosition() {
+  if (walkerState.active) {
+    const h = walkerState.yaw;
+    const f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+    const r = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
+    return walker.position.clone()
+      .addScaledVector(f, 0.55)
+      .addScaledVector(r, 0.22)
+      .add(new THREE.Vector3(0, 1.25, 0));
+  }
   const spec = car.userData.spec;
   const h = headingAt(state.s) + state.yaw;
   const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
@@ -3885,7 +4408,7 @@ function combatTargets() {
 function nearestCombatTarget() {
   const range = WEAPONS[combat.weapon].range;
   const from = muzzlePosition();
-  const h = headingAt(state.s) + state.yaw;
+  const h = actorHeading();
   const facing = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
   let best = null;
   let bestScore = Infinity;
@@ -4121,19 +4644,20 @@ function enemyMuzzle(e) {
 }
 function enemyHasLOS(e) {
   const from = enemyEye(e);
-  const to = car.position.clone();
-  to.y += 1.0;
+  const to = actorPosition().clone();
+  to.y += walkerState.active ? 1.3 : 1.0;
   const delta = to.clone().sub(from);
   const dist = delta.length();
   if (dist < 1 || dist > 115) return false;
-  const hit = combatRaycast(from, delta.clone().normalize(), dist - 0.6, car, e.mesh);
+  const hit = combatRaycast(from, delta.clone().normalize(), dist - 0.6,
+    walkerState.active ? walker : car, e.mesh);
   return !!hit;
 }
 function damageDirFrom(from) {
-  const h = headingAt(state.s) + state.yaw;
+  const h = actorHeading();
   const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
   const right = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
-  const incoming = car.position.clone().sub(from).setY(0).normalize();
+  const incoming = actorPosition().clone().sub(from).setY(0).normalize();
   const f = incoming.dot(forward);
   const r = incoming.dot(right);
   if (Math.abs(f) >= Math.abs(r)) return f < 0 ? 'front' : 'rear';
@@ -4166,11 +4690,11 @@ function playEnemyShot() {
 }
 function enemyShoot(e) {
   const from = enemyMuzzle(e);
-  const to = car.position.clone();
-  to.y += 1.05;
+  const to = actorPosition().clone();
+  to.y += walkerState.active ? 1.3 : 1.05;
   const delta = to.clone().sub(from);
   const dist = delta.length();
-  const speedPenalty = Math.min(0.22, Math.abs(state.speed) * 0.0018);
+  const speedPenalty = walkerState.active ? 0 : Math.min(0.22, Math.abs(state.speed) * 0.0018);
   const coverPenalty = e.state === 'cover' ? 0.08 : 0;
   const chance = clamp(e.accuracy - dist * 0.0025 - speedPenalty - coverPenalty, 0.18, 0.82);
   const hits = Math.random() < chance;
@@ -4184,7 +4708,8 @@ function enemyShoot(e) {
   playEnemyShot();
   if (hits) {
     spawnSparks(to, 5);
-    damagePlayer(5 + Math.round(e.accuracy * 4) + (e.index === 1 ? 1 : 0), damageDirFrom(from));
+    const base = survival.active && !combat.sandbox ? 3 : 5;
+    damagePlayer(base + Math.round(e.accuracy * 4) + (e.index === 1 ? 1 : 0), damageDirFrom(from));
   }
   state.shake = Math.min(1, state.shake + 0.02);
 }
@@ -4224,7 +4749,7 @@ function updateEnemies(dt) {
     e.sense -= dt;
     e.fireCooldown = Math.max(0, e.fireCooldown - dt);
     e.alert = Math.max(0, e.alert - dt);
-    const dist = e.mesh.position.distanceTo(car.position);
+    const dist = e.mesh.position.distanceTo(actorPosition());
     if (e.sense <= 0) {
       e.los = dist < 115 && enemyHasLOS(e);
       e.sense = 0.18 + Math.random() * 0.12;
@@ -4246,12 +4771,12 @@ function updateEnemies(dt) {
     e.alert = 7;
     if (dist < 13 || !e.los || dist > 48) {
       e.state = 'chase';
-      moveEnemy(e, car.position, e.speed, dt);
-      faceToward(e, car.position);
+      moveEnemy(e, actorPosition(), e.speed, dt);
+      faceToward(e, actorPosition());
     } else {
       e.state = 'cover';
       moveEnemy(e, e.coverStand, 2.2, dt);
-      faceToward(e, car.position);
+      faceToward(e, actorPosition());
     }
 
     if (e.los && dist < 90 && combat.respawnGrace <= 0) {
@@ -4283,6 +4808,7 @@ function startWave() {
   combat.waveActive = true;
   combat.waveKills = 0;
   combat.waveQuota = Math.min(6, 2 + Math.floor((combat.wave + survival.level - 1) / 2));
+  if (survival.active && !combat.sandbox) combat.waveQuota = Math.min(4, combat.waveQuota);
   for (let i = 0; i < combat.waveQuota; i++) spawnWaveEnemy(i);
   toast(`WAVE ${combat.wave} · ${combat.waveQuota} RAIDERS`);
   syncCombatUI();
@@ -4296,7 +4822,7 @@ function finishWave() {
   trackWave();
   const h = headingAt(state.s) + state.yaw;
   const forward = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
-  const pos = car.position.clone().addScaledVector(forward, 8.5);
+  const pos = actorPosition().clone().addScaledVector(forward, 8.5);
   dropLoot(combat.wave % 2 === 0 ? 'ARMOUR' : 'HEALTH',
     clamp(1 + Math.floor(combat.wave / 2), 1, 3), pos);
   toast(`WAVE ${combat.wave} CLEAR · +${bonus} XP`);
@@ -4307,7 +4833,7 @@ function updateWaves(dt) {
   if (!combat.enabled || !state.running) return;
   for (const e of [...combat.enemies]) {
     if (!e.wave || e.dead || !e.mesh.parent) continue;
-    if (e.mesh.position.distanceTo(car.position) > 220) removeEnemy(e, true);
+    if (e.mesh.position.distanceTo(actorPosition()) > 220) removeEnemy(e, true);
   }
   if (!combat.waveActive) {
     combat.waveTimer -= dt;
@@ -4615,27 +5141,31 @@ function updateMission(dt) {
 function updateSurvival(dt) {
   if (!survival.active) return;
   const spec = car.userData.spec;
-  const load = clamp(Math.abs(state.throttle || 0), 0, 1);
   const speedAbs = Math.abs(state.speed);
-  const burn = (0.07 + load * 0.20 + (speedAbs / spec.maxSpeed) * 0.12) * dt *
-    (spec.kind === 'bus' ? 1.3 : 1);
-  survival.fuel = clamp(survival.fuel - burn, 0, survival.maxFuel);
-  if (state.offroad && speedAbs > 2) {
-    const toughness = spec.style === 'suv' ? 0.55 : spec.kind === 'bike' ? 1.25 : 1;
-    const grip = Math.max(0.55, 1 - 0.15 * (openworld.data?.gear.tyres || 0));
-    survival.condition = clamp(
-      survival.condition - dt * (0.35 + speedAbs * 0.022) * toughness * grip, 0, 100
-    );
+  if (!walkerState.active) {
+    const load = clamp(Math.abs(state.throttle || 0), 0, 1);
+    const burn = (0.045 + load * 0.09 + (speedAbs / spec.maxSpeed) * 0.07) * dt *
+      (spec.kind === 'bus' ? 1.2 : 1);
+    survival.fuel = clamp(survival.fuel - burn, 0, survival.maxFuel);
+    if (state.offroad && speedAbs > 2) {
+      const toughness = spec.style === 'suv' ? 0.55 : spec.kind === 'bike' ? 1.2 : 1;
+      const grip = Math.max(0.5, 1 - 0.16 * (openworld.data?.gear.tyres || 0));
+      survival.condition = clamp(
+        survival.condition - dt * (0.22 + speedAbs * 0.014) * toughness * grip, 0, 100
+      );
+    }
+    if (Math.abs(state.yaw) > 0.62 && speedAbs > 18) {
+      survival.condition = clamp(survival.condition - dt * 0.20, 0, 100);
+    }
+    survival.stranded = survival.fuel <= 0 || survival.condition <= 0;
+    if (survival.stranded) {
+      const decay = Math.min(speedAbs, 5 * dt);
+      state.speed -= Math.sign(state.speed) * decay;
+    }
+    survival.distance += speedAbs * dt;
+  } else {
+    survival.stranded = false;
   }
-  if (Math.abs(state.yaw) > 0.62 && speedAbs > 18) {
-    survival.condition = clamp(survival.condition - dt * 0.32, 0, 100);
-  }
-  survival.stranded = survival.fuel <= 0 || survival.condition <= 0;
-  if (survival.stranded) {
-    const decay = Math.min(speedAbs, 7 * dt);
-    state.speed -= Math.sign(state.speed) * decay;
-  }
-  survival.distance += speedAbs * dt;
   ensurePickups(state.s);
   updatePickups(dt);
   updateMission(dt);
@@ -4654,8 +5184,8 @@ function drawMap() {
   for (let x = 0; x < w; x += 38) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
   for (let y = 0; y < h; y += 38) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
 
-  const player = car.position;
-  const hdg = headingAt(state.s) + state.yaw;
+  const player = actorPosition();
+  const hdg = actorHeading();
   const fx = -Math.sin(hdg), fz = -Math.cos(hdg);
   const rx = Math.cos(hdg), rz = -Math.sin(hdg);
   const mx = combat.enabled ? 0.11 : 0.32;
@@ -4712,9 +5242,14 @@ function drawMap() {
         if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
         ctx.fillStyle = POI_TYPES[poi.type].color;
         ctx.beginPath();
-        ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y);
+        ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y);
         ctx.closePath();
         ctx.fill();
+        ctx.fillStyle = '#232b2d';
+        ctx.font = 'bold 7px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(POI_TYPES[poi.type].icon, x, y + 2.5);
+        ctx.textAlign = 'left';
       }
     }
     if (openworld.data?.camp) {
@@ -4792,7 +5327,7 @@ function drawMap() {
   ctx.fillStyle = '#6b7472';
   ctx.font = '10px monospace';
   ctx.fillText('N', w - 18, 16);
-  $('map-dist').textContent = `${(state.s / 1000).toFixed(2)} km`;
+  $('map-dist').textContent = `${(Math.abs(state.s) / 1000).toFixed(2)} km`;
 }
 
 function syncSurvivalUI() {
@@ -4832,6 +5367,7 @@ function setSurvival(on) {
   setCombatEnabled(on || combat.sandbox);
   if (on) {
     const d = loadWorldForSeed();
+    openworld.guideHidden = false;
     survival.maxFuel = maxFuel();
     survival.fuel = clamp(survival.fuel, 0, survival.maxFuel);
     combat.health = clamp(d.needs.health, 1, combat.maxHealth);
@@ -4843,6 +5379,8 @@ function setSurvival(on) {
     applySavedPosition();
     toast('OPEN-WORLD SURVIVAL · SCAVENGE AND SURVIVE');
   } else {
+    if (walkerState.active) enterVehicle(true);
+    saveWorld();
     beacon.visible = false;
     clearPickups();
     clearRace();
@@ -5045,7 +5583,7 @@ function trafficHit(v, closing) {
   toast(`IMPACT · CONDITION -${Math.round(damage)}`);
 }
 function checkTrafficCollision(v) {
-  if (v.cooldown > 0) return;
+  if (v.cooldown > 0 || walkerState.active) return;
   const halfS = (car.userData.spec.length + v.mesh.userData.length) * 0.5 + 1.0;
   const halfT = (car.userData.spec.width + v.mesh.userData.width) * 0.5 + 0.45;
   if (Math.abs(state.s - v.s) < halfS && Math.abs(state.t - v.t) < halfT) {
@@ -5264,7 +5802,8 @@ function updateAudio() {
   if (!audio) return;
   const t = audio.ctx.currentTime;
   const spec = car.userData.spec;
-  const sp = clamp(Math.abs(state.speed) / spec.maxSpeed, 0, 1.2);
+  const sp = walkerState.active ? clamp(walkerState.speed / 6, 0, 1)
+    : clamp(Math.abs(state.speed) / spec.maxSpeed, 0, 1.2);
   const tone = spec.audio;
   audio.osc[0].frequency.setTargetAtTime((52 + sp * 185) * tone, t, 0.08);
   audio.osc[1].frequency.setTargetAtTime((78 + sp * 278) * tone, t, 0.08);
@@ -5413,6 +5952,8 @@ function applyCode(code) {
   return true;
 }
 function rebuildWorld() {
+  if (walkerState.active) enterVehicle(true);
+  saveWorld();
   const loaded = survival.active && (!openworld.data || openworld.data.key !== worldKey());
   if (loaded) loadWorldForSeed();
   updateLayers();
@@ -5526,12 +6067,35 @@ fireBtn.addEventListener('pointerup', releaseFire);
 fireBtn.addEventListener('pointercancel', releaseFire);
 fireBtn.addEventListener('lostpointercapture', releaseFire);
 
+let viewPointer = null;
+let viewDragX = 0, viewDragY = 0;
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  if (!combat.enabled || !state.running) return;
+  if (!state.running) return;
+  if (walkerState.active) {
+    viewPointer = e.pointerId;
+    viewDragX = e.clientX;
+    viewDragY = e.clientY;
+    walkerState.dragging = true;
+    try { renderer.domElement.setPointerCapture?.(e.pointerId); } catch (_) { /* fine without capture */ }
+    return;
+  }
+  if (!combat.enabled) return;
   if (e.button === 0) combat.firing = true;
   if (e.button === 2) combat.aiming = true;
 });
+window.addEventListener('pointermove', (e) => {
+  if (!walkerState.active || !walkerState.dragging || e.pointerId !== viewPointer) return;
+  const dx = e.clientX - viewDragX, dy = e.clientY - viewDragY;
+  viewDragX = e.clientX;
+  viewDragY = e.clientY;
+  walkerState.yaw -= dx * 0.005;
+  walkerState.lookPitch = clamp(walkerState.lookPitch - dy * 0.004, -0.85, 0.85);
+});
 window.addEventListener('pointerup', (e) => {
+  if (e.pointerId === viewPointer) {
+    walkerState.dragging = false;
+    viewPointer = null;
+  }
   if (e.button === 0) combat.firing = false;
   if (e.button === 2) combat.aiming = false;
 });
@@ -5594,7 +6158,11 @@ document.querySelectorAll('[data-ow]').forEach((btn) => {
     else if (action === 'use-fuel') consumeItem('fuelCan');
     else if (action === 'use-repair') consumeItem('repairKit');
     else if (action === 'camp') placeCamp();
-    else if (action === 'scavenge') scavengeNearby();
+    else if (action === 'scavenge') interactWorld();
+    else if (action === 'vehicle') toggleVehicle();
+    else if (action === 'guide') toggleGuide();
+    else if (action === 'tier') upgradeGearTier();
+    else if (action.startsWith('camp-')) upgradeCamp(action.slice(5));
     else if (action === 'pack') togglePack();
     else if (action === 'craft-fuel') craftItem('fuelCan');
     else if (action === 'craft-repair') craftItem('repairKit');
@@ -5672,12 +6240,12 @@ window.addEventListener('keydown', (e) => {
   if (k === 'i') cycleEnvironment(1);
   if (k === 'b') cycleRoad(1);
   if (k === 'n') cycleRoad(-1);
-  if (k === 'e') cycleStyle(1);
+  if (k === 'e') { if (survival.active) interactWorld(); else cycleStyle(1); }
   if (k === 'q') cycleStyle(-1);
   if (k === 'u') toggleSky();
   if (k === 'shift') toggleReverse();
-  if (k === 'f') cycleAuto(1);
-  if (k === 'g') cycleAuto(-1);
+  if (k === 'f') { if (survival.active) toggleVehicle(); else cycleAuto(1); }
+  if (k === 'g') { if (survival.active) toggleGuide(); else cycleAuto(-1); }
   if (combat.enabled && k === '1') selectWeapon(0);
   if (combat.enabled && k === '2') selectWeapon(1);
   if (combat.enabled && k === '3') selectWeapon(2);
@@ -5698,7 +6266,7 @@ window.addEventListener('keydown', (e) => {
     if (k === '8') craftItem('fuelCan');
     if (k === '9') craftItem('repairKit');
     if (k === '0') craftItem('bandage');
-    if (k === 'enter') scavengeNearby();
+    if (k === 'enter') interactWorld();
   }
   if (k === 'r' && combat.enabled) startReload();
   else if (k === 'r') restart();
@@ -5742,24 +6310,36 @@ function pollGamepad() {
     pad.steer = pad.throttle = pad.brake = 0;
     return;
   }
+  const down = (i) => !!gp.buttons[i]?.pressed;
   pad.steer = Math.abs(gp.axes[0] || 0) > 0.12 ? gp.axes[0] : 0;
   pad.throttle = gp.buttons[7]?.value || 0;
   pad.brake = gp.buttons[6]?.value || 0;
-  const down = (i) => !!gp.buttons[i]?.pressed;
+  if (walkerState.active) {
+    walkInput.fwd = Math.abs(gp.axes[1] || 0) > 0.12 ? -(gp.axes[1] || 0) : 0;
+    walkInput.strafe = pad.steer;
+    walkInput.look = Math.abs(gp.axes[2] || 0) > 0.16 ? (gp.axes[2] || 0) : 0;
+    walkInput.sprint = down(10) || down(5);
+  } else {
+    walkInput.fwd = walkInput.strafe = walkInput.look = 0;
+    walkInput.sprint = false;
+  }
   const edge = (name, i, fn) => {
     if (down(i) && !pad.prev[name]) fn();
     pad.prev[name] = down(i);
   };
-  edge('a', 0, () => { if (!state.running) setRunning(true); });
-  edge('y', 3, () => { if (survival.active) scavengeNearby(); else cycleView(1); });
-  edge('x', 2, () => cycleStyle(1));
+  edge('a', 0, () => {
+    if (survival.active && walkerState.active && state.running) interactWorld();
+    else if (!state.running) setRunning(true);
+  });
+  edge('y', 3, () => { if (survival.active) interactWorld(); else cycleView(1); });
+  edge('x', 2, () => { if (survival.active) toggleVehicle(); else cycleStyle(1); });
   edge('b', 1, () => { if (survival.active) togglePack(); else cycleAuto(1); });
-  edge('rb', 5, () => cycleVehicle(1));
-  edge('lb', 4, () => cycleWorld(1));
+  edge('rb', 5, () => { if (survival.active) placeCamp(); else cycleVehicle(1); });
+  edge('lb', 4, () => { if (survival.active) toggleGuide(); else cycleWorld(1); });
   edge('dpup', 12, () => { if (survival.active) consumeItem('food'); else setTrafficEnabled(!traffic.enabled); });
   edge('dpdown', 13, () => { if (survival.active) consumeItem('water'); else cycleTrafficDensity(1); });
   edge('dpleft', 14, () => cycleRoad(-1));
-  edge('dpright', 15, () => cycleRoad(1));
+  edge('dpright', 15, () => { if (survival.active) consumeItem('bandage'); else cycleRoad(1); });
   edge('back', 8, () => setSurvival(!survival.active));
   edge('ls', 10, () => toggleMap());
   edge('rs', 11, () => startRaceMission());
@@ -5792,8 +6372,151 @@ function restart() {
   setCamInstant();
 }
 
+/* ---------- on-foot survival ----------
+   The walker reuses the road-relative s/t model so chunks, missions and the
+   map keep following the player. The car stays parked where it was left. */
+function roadCoordsFromWorld(x, z, guessS) {
+  let bestS = guessS, bestD = Infinity;
+  for (let ds = -90; ds <= 90; ds += 6) {
+    const s = guessS + ds, c = centerAt(s);
+    const dist = (c.x - x) ** 2 + (c.z - z) ** 2;
+    if (dist < bestD) { bestD = dist; bestS = s; }
+  }
+  /* Sub-metre refinement matters: a walker covers <0.3 m per frame, so an
+     integer-only projection would snap every step back to the same point. */
+  for (let ds = -5; ds <= 5; ds += 0.25) {
+    const s = bestS + ds, c = centerAt(s);
+    const dist = (c.x - x) ** 2 + (c.z - z) ** 2;
+    if (dist < bestD) { bestD = dist; bestS = s; }
+  }
+  const c = centerAt(bestS), n = normalAt(bestS);
+  const t = (x - c.x) * n.x + (z - c.z) * n.z;
+  return { s: bestS, t: clamp(t, -CFG.roamHalfWidth, CFG.roamHalfWidth) };
+}
+function syncWalkerToRoad() {
+  const coords = roadCoordsFromWorld(walkerState.x, walkerState.z, state.s);
+  state.s = coords.s;
+  state.t = coords.t;
+  const p = sidePoint(state.s, Math.sign(state.t) || 1, Math.abs(state.t));
+  walkerState.x = p.x;
+  walkerState.z = p.z;
+  walkerState.y = groundY(p.x, p.z, p.y, Math.abs(state.t));
+}
+function exitVehicle(force = false) {
+  if (!survival.active || walkerState.active) return;
+  if (!force && Math.abs(state.speed) > 4) { toast('SLOW DOWN BEFORE EXITING · F'); return; }
+  if (combat.dead) return;
+  const spec = car.userData.spec;
+  const h = headingAt(state.s) + state.yaw;
+  const f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+  const r = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
+  walkInput.fwd = walkInput.strafe = walkInput.look = 0;
+  walkerState.carS = state.s;
+  walkerState.carT = state.t;
+  walkerState.carYaw = state.yaw;
+  walkerState.carY = car.position.y;
+  walkerState.x = car.position.x + r.x * ((spec.width || 1.8) * 0.5 + 1.4) - f.x * 0.6;
+  walkerState.z = car.position.z + r.z * ((spec.width || 1.8) * 0.5 + 1.4) - f.z * 0.6;
+  walkerState.yaw = h;
+  walkerState.speed = 0;
+  walkerState.lookPitch = 0;
+  walkerState.active = true;
+  walker.visible = true;
+  state.speed = 0;
+  state.cruise = null;
+  state.throttle = 0;
+  if (speedControl) speedControl.value = '0';
+  if (speedTargetEl) speedTargetEl.textContent = 'OFF';
+  syncWalkerToRoad();
+  walker.position.set(walkerState.x, walkerState.y, walkerState.z);
+  walker.rotation.y = walkerState.yaw;
+  savePlayerPosition();
+  markWorld();
+  saveWorld();
+  setCamInstant();
+  syncOpenWorldUI();
+  toast('ON FOOT · E USE · F DRIVE');
+}
+function enterVehicle(force = false) {
+  if (!walkerState.active) return;
+  const dist = Math.hypot(walkerState.x - car.position.x, walkerState.z - car.position.z);
+  if (!force && dist > 9) { toast('RETURN TO YOUR VEHICLE · F'); return; }
+  walkerState.active = false;
+  walkerState.speed = 0;
+  walker.visible = false;
+  walkerState.dragging = false;
+  state.s = walkerState.carS;
+  state.t = clamp(walkerState.carT, -CFG.roamHalfWidth, CFG.roamHalfWidth);
+  state.yaw = walkerState.carYaw;
+  state.speed = 0;
+  state.cruise = null;
+  state.throttle = 0;
+  walkInput.fwd = walkInput.strafe = walkInput.look = 0;
+  ensureChunks(state.s);
+  updateCar(0);
+  setCamInstant();
+  savePlayerPosition();
+  markWorld();
+  saveWorld();
+  syncOpenWorldUI();
+  toast('BACK IN THE VEHICLE');
+}
+function toggleVehicle() {
+  if (!survival.active) return;
+  if (walkerState.active) enterVehicle();
+  else exitVehicle();
+}
+function updateWalker(dt) {
+  if (!walkerState.active) return;
+  const forwardKey = (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0);
+  const strafeKey = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
+  const fwd = clamp(forwardKey + walkInput.fwd, -1, 1);
+  const strafe = clamp(strafeKey + walkInput.strafe, -1, 1);
+  walkerState.yaw -= walkInput.look * dt * 2.4;
+  const h = walkerState.yaw;
+  const fx = -Math.sin(h), fz = -Math.cos(h);
+  const rx = Math.cos(h), rz = -Math.sin(h);
+  let vx = fx * fwd + rx * strafe;
+  let vz = fz * fwd + rz * strafe;
+  const mag = Math.hypot(vx, vz);
+  if (mag > 1) { vx /= mag; vz /= mag; }
+  const speed = 5.4 * (walkInput.sprint ? 1.65 : 1);
+  const moved = mag > 0.02 ? speed * dt : 0;
+  walkerState.speed = moved / Math.max(dt, 0.001);
+  walkerState.x += vx * moved;
+  walkerState.z += vz * moved;
+  syncWalkerToRoad();
+  walker.position.set(walkerState.x, walkerState.y + Math.sin(walker.userData.bob) * 0.045, walkerState.z);
+  walker.rotation.y = h;
+  if (moved > 0) {
+    walker.userData.bob += dt * 11;
+    const swing = Math.sin(walker.userData.bob) * 0.45;
+    walker.userData.legL.rotation.x = swing;
+    walker.userData.legR.rotation.x = -swing;
+    walker.userData.armL.rotation.x = -swing * 0.7;
+    walker.userData.armR.rotation.x = swing * 0.7;
+    openworld.data.stats.walked += moved;
+  } else {
+    walker.userData.bob *= 0.9;
+    for (const part of ['legL', 'legR', 'armL', 'armR']) {
+      walker.userData[part].rotation.x *= 0.82;
+    }
+  }
+  state.speed = 0;
+  state.throttle = 0;
+}
+function interactWorld() {
+  if (!survival.active || !state.running) return;
+  if (walkerState.active) {
+    const dist = Math.hypot(walkerState.x - car.position.x, walkerState.z - car.position.z);
+    if (dist < 7 && !openworld.near) { enterVehicle(); return; }
+  }
+  scavengeNearby();
+}
+
 /* ---------- simulation ---------- */
 function updateCar(dt) {
+  if (walkerState.active) return;
   const spec = car.userData.spec;
   const speedAbs = Math.abs(state.speed);
   const authority = spec.handling * smoothstep(0, 9, speedAbs);
@@ -5886,6 +6609,19 @@ function updateCar(dt) {
 const lookAt = new THREE.Vector3();
 const desired = new THREE.Vector3();
 function cameraTargets() {
+  if (walkerState.active) {
+    const h = walkerState.yaw;
+    const f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
+    const r = new THREE.Vector3(Math.cos(h), 0, -Math.sin(h));
+    desired.copy(walker.position)
+      .addScaledVector(f, -4.4)
+      .addScaledVector(r, 0.9)
+      .add(new THREE.Vector3(0, 2.0 + walkerState.lookPitch * 0.8, 0));
+    lookAt.copy(walker.position)
+      .addScaledVector(f, 7)
+      .add(new THREE.Vector3(0, 1.45 + walkerState.lookPitch * 3.2, 0));
+    return;
+  }
   const spec = car.userData.spec;
   const h = headingAt(state.s) + state.yaw;
   const f = new THREE.Vector3(-Math.sin(h), 0, -Math.cos(h));
@@ -5920,15 +6656,15 @@ function setCamInstant() {
 }
 function updateCamera(dt) {
   cameraTargets();
-  if (state.camMode === 0 || state.camMode === 3) {
-    const rate = state.camMode === 3 ? 2.8 : 4.5;
+  if (walkerState.active || state.camMode === 0 || state.camMode === 3) {
+    const rate = walkerState.active ? 7.5 : state.camMode === 3 ? 2.8 : 4.5;
     camera.position.lerp(desired, 1 - Math.exp(-dt * rate));
   } else {
     // Interior cameras must stay locked to the driver's seat; a smoothed
     // chase camera would lag behind the car and reveal the body exterior.
     camera.position.copy(desired);
   }
-  const targetFov = 62 + (state.camMode === 3 ? 6 : 2) *
+  const targetFov = walkerState.active ? 68 : 62 + (state.camMode === 3 ? 6 : 2) *
     clamp(Math.abs(state.speed) / Math.max(8, car.userData.spec.maxSpeed), 0, 1);
   if (Math.abs(camera.fov - targetFov) > 0.02) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
@@ -5966,9 +6702,9 @@ ensureDaily();
 syncProfileUI();
 updateDailyUI();
 syncOpenWorldUI();
-window.addEventListener('pagehide', () => { flushProfile(); flushWorld(); });
+window.addEventListener('pagehide', () => { savePlayerPosition(); flushProfile(); flushWorld(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') { flushProfile(); flushWorld(); }
+  if (document.visibilityState === 'hidden') { savePlayerPosition(); flushProfile(); flushWorld(); }
 });
 let last = performance.now();
 function frame(now) {
@@ -5988,7 +6724,8 @@ function frame(now) {
     if (combat.enabled && combat.dead) {
       updateCombatDeath(dt);
     } else {
-      updateCar(dt);
+      if (walkerState.active) updateWalker(dt);
+      else updateCar(dt);
       trackDriving(dt);
       updateSurvival(dt);
       updateCombat(dt);
@@ -6001,6 +6738,7 @@ function frame(now) {
     }
   }
   ensureChunks(state.s);
+  updatePoiCues(dt);
   updateCamera(dt);
 
   sky.position.copy(camera.position);
@@ -6008,12 +6746,13 @@ function frame(now) {
   cloudsMesh.rotation.y += dt * 0.003;
   const sd = sky.material.uniforms.sunDirection.value;
   moon.position.copy(camera.position).addScaledVector(sd, 620);
+  const actor = actorPosition();
   sun.position.set(
-    car.position.x + sd.x * 180,
-    car.position.y + sd.y * 180,
-    car.position.z + sd.z * 180
+    actor.x + sd.x * 180,
+    actor.y + sd.y * 180,
+    actor.z + sd.z * 180
   );
-  sun.target.position.copy(car.position);
+  sun.target.position.copy(actor);
   sun.target.updateMatrixWorld();
   updateAudio();
 

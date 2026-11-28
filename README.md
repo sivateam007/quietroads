@@ -38,6 +38,8 @@ Controls: **W/S or ↑/↓** accelerate/brake (hold S past a stop to reverse), *
 **E/Q** season, **U** toggles sun/moon sky, **F/G** autodrive OFF/CRUISE/SPORT, **P** survival mode,
 **H** road map, **L** traffic on/off, **J** next mission, **K** checkpoint race, **T** settings,
 **M** mute, **R** restart, **Esc** pause.
+Add `?combat=1` for the experimental survival-shooter HUD: **1/2/3** select PISTOL / SMG / RIFLE,
+**R** reloads, **Y** toggles auto-fire, **Backspace** restarts. Weapons fire in a later step.
 The settings dialog has WORLD / STYLE / VEHICLE / SURVIVAL tabs with traffic density, race controls
 and a shareable world code.
 A standard gamepad also works: triggers drive, left stick steers, face/shoulder/d-pad buttons
@@ -62,6 +64,7 @@ layout in a desktop browser for testing; landscape phones and `?compact=1` use t
 | Traffic | Original cars, bikes, vans, trucks and autos with four densities (OFF / LIGHT / BUSY / RUSH), lane following, wheel spin and collision damage feedback |
 | Racing | Checkpoint gates, a rival car, timed gate runs, chase missions, clean-driving goals and XP rewards |
 | Survival | Toggleable fuel and vehicle-condition drain, off-road wear, traffic impacts, roadside fuel/repair/supply pickups, repeating missions, XP and levelling with a full-service bonus |
+| Combat foundation | `?combat=1` adds health/armour bars, weapon slots, ammo/reserve counters, reload timers, auto-fire toggle and damage-direction flash; enemies and firing arrive in the next steps |
 | Road map | 2D canvas map showing the centreline, traffic, race gates, fuel/repair/supply pickups, mission waypoint and player marker; toggled with H or the MAP button |
 | World | Four location presets (hills / mountains / woodland / desert) and four road styles (normal / winding / straight / alpine); terrain extends 420 m either side for free-roaming |
 | Season | Seven presets (sunny / autumn / winter / desert / moon / sunset / mist) with matching fog, sky, foliage and lighting; ENV button tours hills, mountains, desert, moonlit hills, woodland sunset and snowy peaks |

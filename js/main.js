@@ -17,6 +17,11 @@ const CFG = {
   fogFar: 520,
 };
 
+/* Experimental combat/survival layer. Kept behind a flag while it is built in
+   stages so the original driving game stays stable: add ?combat=1 to try it. */
+const URL_PARAMS = new URLSearchParams(location.search);
+const COMBAT_ENABLED = URL_PARAMS.get('combat') === '1';
+
 /* Original seasonal presets. Only the numbers change — no borrowed art. */
 const STYLES = [
   { name: 'SUNNY', warm: 0xffe9b8, snow: 0xe9f2f5, gravel: 0xc7b79b,
@@ -2014,6 +2019,27 @@ const state = {
   camMode: 0, vehicle: 0, autoMode: 0, muted: false, offroad: false,
   throttle: 0, steer: 0, shake: 0, collisions: 0, cruise: null,
 };
+
+/* Weapon definitions are shared by the HUD and the firing system added in the
+   next stage. Nothing spawns or fires yet — this stage is the foundation. */
+const WEAPONS = [
+  { name: 'PISTOL', mag: 12, reserve: 72, damage: 24, rpm: 360, reload: 1.4, range: 120, auto: false },
+  { name: 'SMG', mag: 30, reserve: 180, damage: 16, rpm: 720, reload: 1.9, range: 95, auto: true },
+  { name: 'RIFLE', mag: 24, reserve: 144, damage: 32, rpm: 480, reload: 2.2, range: 190, auto: true },
+];
+const combat = {
+  enabled: COMBAT_ENABLED,
+  health: 100, maxHealth: 100,
+  armour: 0, maxArmour: 100,
+  weapon: 0,
+  ammo: WEAPONS.map((w) => w.mag),
+  reserve: WEAPONS.map((w) => w.reserve),
+  reloading: false, reloadTimer: 0,
+  autoFire: false, kills: 0,
+  damageDir: '', damageTimer: 0,
+};
+if (combat.enabled) document.body.classList.add('combat-on');
+
 const keys = Object.create(null);
 const pad = { steer: 0, throttle: 0, brake: 0, prev: {} };
 const hud = document.getElementById('hud');
@@ -2071,6 +2097,143 @@ function addXp(amount) {
     survival.fuel = survival.maxFuel;
     survival.condition = Math.min(100, survival.condition + 28);
     toast(`LEVEL ${survival.level} · FULL SERVICE`);
+  }
+  if (combat.enabled) syncCombatUI();
+}
+
+/* ---------- combat foundation (HUD, health, weapons, reload) ---------- */
+const DAMAGE_LABELS = {
+  front: 'HIT · FRONT', rear: 'HIT · REAR',
+  left: 'HIT · LEFT', right: 'HIT · RIGHT',
+};
+
+function syncCombatUI() {
+  $('combat-hud').classList.toggle('ui-hidden', !combat.enabled);
+  if (!combat.enabled) return;
+  const w = WEAPONS[combat.weapon];
+  $('combat-level').textContent = `LV ${survival.level}`;
+  $('health-val').textContent = `${Math.round(combat.health)}%`;
+  $('armour-val').textContent = `${Math.round(combat.armour)}%`;
+  $('health-bar').style.width = `${clamp(combat.health / combat.maxHealth * 100, 0, 100)}%`;
+  $('armour-bar').style.width = `${clamp(combat.armour / combat.maxArmour * 100, 0, 100)}%`;
+  $('weapon-val').textContent = w.name;
+  $('ammo-val').textContent = combat.ammo[combat.weapon];
+  $('reserve-val').textContent = combat.reserve[combat.weapon];
+  $('reload-val').textContent = combat.reloading ? 'RELOADING' : 'READY';
+  const autoBtn = $('auto-fire-btn');
+  autoBtn.textContent = `AUTO FIRE · ${combat.autoFire ? 'ON' : 'OFF'}`;
+  autoBtn.classList.toggle('on', combat.autoFire);
+  document.querySelectorAll('#combat-hud [data-weapon]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.weapon) === combat.weapon);
+  });
+}
+
+function selectWeapon(index) {
+  if (!combat.enabled || index < 0 || index >= WEAPONS.length) return;
+  combat.weapon = index;
+  combat.reloading = false;
+  combat.reloadTimer = 0;
+  syncCombatUI();
+}
+
+function toggleAutoFire() {
+  if (!combat.enabled) return;
+  combat.autoFire = !combat.autoFire;
+  syncCombatUI();
+}
+
+function startReload() {
+  if (!combat.enabled || combat.reloading) return;
+  const w = WEAPONS[combat.weapon];
+  if (combat.ammo[combat.weapon] >= w.mag || combat.reserve[combat.weapon] <= 0) return;
+  combat.reloading = true;
+  combat.reloadTimer = w.reload;
+  syncCombatUI();
+}
+
+function finishReload() {
+  const w = WEAPONS[combat.weapon];
+  const need = w.mag - combat.ammo[combat.weapon];
+  const take = Math.min(need, combat.reserve[combat.weapon]);
+  combat.ammo[combat.weapon] += take;
+  combat.reserve[combat.weapon] -= take;
+  combat.reloading = false;
+  combat.reloadTimer = 0;
+  syncCombatUI();
+}
+
+function showDamageDirection(dir) {
+  if (!combat.enabled) return;
+  const el = $('damage-dir');
+  el.textContent = DAMAGE_LABELS[dir] || 'HIT · IMPACT';
+  el.dataset.dir = dir || 'front';
+  el.classList.add('show');
+  combat.damageDir = dir || 'front';
+  combat.damageTimer = 1.1;
+}
+
+function damagePlayer(amount, dir = 'front') {
+  if (!combat.enabled || amount <= 0) return;
+  let incoming = amount;
+  if (combat.armour > 0) {
+    const absorbed = Math.min(combat.armour, incoming * 0.65);
+    combat.armour -= absorbed;
+    incoming -= absorbed;
+  }
+  combat.health = Math.max(0, combat.health - incoming);
+  showDamageDirection(dir);
+  syncCombatUI();
+}
+
+function healPlayer(amount) {
+  if (!combat.enabled) return;
+  combat.health = Math.min(combat.maxHealth, combat.health + amount);
+  syncCombatUI();
+}
+
+function addArmour(amount) {
+  if (!combat.enabled) return;
+  combat.armour = Math.min(combat.maxArmour, combat.armour + amount);
+  syncCombatUI();
+}
+
+function addAmmo(index, amount) {
+  if (!combat.enabled) return;
+  if (index < 0) {
+    WEAPONS.forEach((w, i) => { combat.reserve[i] = Math.min(w.reserve * 2, combat.reserve[i] + amount); });
+  } else if (index < WEAPONS.length) {
+    combat.reserve[index] = Math.min(WEAPONS[index].reserve * 2, combat.reserve[index] + amount);
+  }
+  syncCombatUI();
+}
+
+function resetCombat() {
+  if (!combat.enabled) return;
+  combat.health = combat.maxHealth;
+  combat.armour = 0;
+  combat.weapon = 0;
+  WEAPONS.forEach((w, i) => { combat.ammo[i] = w.mag; combat.reserve[i] = w.reserve; });
+  combat.reloading = false;
+  combat.reloadTimer = 0;
+  combat.autoFire = false;
+  combat.kills = 0;
+  combat.damageTimer = 0;
+  $('damage-dir').classList.remove('show');
+  syncCombatUI();
+}
+
+function updateCombat(dt) {
+  if (!combat.enabled) return;
+  if (combat.reloading) {
+    combat.reloadTimer -= dt;
+    if (combat.reloadTimer <= 0) finishReload();
+  }
+  if (combat.damageTimer > 0) {
+    combat.damageTimer -= dt;
+    if (combat.damageTimer <= 0) {
+      combat.damageDir = '';
+      $('damage-dir').classList.remove('show');
+    }
   }
 }
 
@@ -2969,6 +3132,7 @@ function syncUI() {
   $('seed-code').value = shareCode();
   syncSurvivalUI();
   syncTrafficUI();
+  syncCombatUI();
 }
 function parseCode(code) {
   const m = /^QR-([A-Z])(\d+)-([A-Z])(\d+)-S(\d+)-V(\d+)-([0-9a-f]{8})(?:-M([01]))?(?:-T([0-3]))?$/i.exec(String(code || '').trim());
@@ -3084,6 +3248,11 @@ function cycleAuto(dir = 1) {
 }
 function setSettings(on) { settings.classList.toggle('hidden', !on); }
 
+document.querySelectorAll('#combat-hud [data-weapon]').forEach((btn) => {
+  btn.addEventListener('click', () => selectWeapon(Number(btn.dataset.weapon)));
+});
+$('auto-fire-btn').addEventListener('click', toggleAutoFire);
+
 document.querySelectorAll('#panel button').forEach((btn) => {
   btn.addEventListener('click', () => {
     switch (btn.dataset.act) {
@@ -3166,7 +3335,7 @@ $('seed-code').addEventListener('change', (e) => applyCode(e.target.value));
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   const k = e.key.toLowerCase();
-  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'f4'].includes(k)) e.preventDefault();
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'backspace', 'f4'].includes(k)) e.preventDefault();
   keys[k] = true;
   if (e.repeat) return;
   if (k === 'escape') {
@@ -3188,6 +3357,10 @@ window.addEventListener('keydown', (e) => {
   if (k === 'shift') toggleReverse();
   if (k === 'f') cycleAuto(1);
   if (k === 'g') cycleAuto(-1);
+  if (combat.enabled && k === '1') selectWeapon(0);
+  if (combat.enabled && k === '2') selectWeapon(1);
+  if (combat.enabled && k === '3') selectWeapon(2);
+  if (combat.enabled && k === 'y') toggleAutoFire();
   if (k === 't' || k === 'f4') setSettings(settings.classList.contains('hidden'));
   if (k === 'm') toggleMute();
   if (k === 'p') setSurvival(!survival.active);
@@ -3195,7 +3368,9 @@ window.addEventListener('keydown', (e) => {
   if (k === 'l') setTrafficEnabled(!traffic.enabled);
   if (k === 'j') newMission();
   if (k === 'k') startRaceMission();
-  if (k === 'r') restart();
+  if (k === 'r' && combat.enabled) startReload();
+  else if (k === 'r') restart();
+  if (k === 'backspace') restart();
 });
 window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -3264,6 +3439,7 @@ function restart() {
   ensureChunks(0);
   clearRace();
   resetTraffic();
+  resetCombat();
   if (survival.active) {
     survival.fuel = survival.maxFuel;
     survival.condition = 100;
@@ -3458,6 +3634,7 @@ function frame(now) {
   if (state.running) {
     updateCar(dt);
     updateSurvival(dt);
+    updateCombat(dt);
     updateTraffic(dt);
     survival.mapClock += dt;
     if (survival.mapClock > 0.1) {

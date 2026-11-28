@@ -238,6 +238,66 @@
     body.map-on #survival { top: clamp(196px, 26vh, 262px); }
     body.map-on #mission { top: clamp(330px, 41vh, 424px); }
 
+    /* ---------- Combat HUD ---------- */
+    #combat-hud {
+      position: fixed; right: clamp(14px, 2.4vw, 30px); bottom: clamp(118px, 15vh, 150px);
+      z-index: 9; width: 210px; padding: 9px 11px; pointer-events: none;
+      background: rgba(35,43,45,.62); color: #f3f1ea;
+      border: 1px solid rgba(243,241,234,.18); backdrop-filter: blur(4px);
+    }
+    .combat-head {
+      display: flex; justify-content: space-between; font-size: 9px;
+      letter-spacing: .16em; color: #d9bfa1; margin-bottom: 7px;
+    }
+    #combat-level { color: var(--accent); font-weight: 700; }
+    .combat-meter { margin-bottom: 5px; }
+    .combat-meter label {
+      display: flex; justify-content: space-between; font-size: 8px;
+      letter-spacing: .12em; color: #c6d2ce; margin-bottom: 3px;
+    }
+    .combat-meter .bar {
+      height: 5px; overflow: hidden; background: rgba(243,241,234,.18);
+    }
+    .combat-meter .bar i { display: block; height: 100%; width: 100%; transition: width .2s; }
+    #health-bar { background: #d8674f; }
+    #armour-bar { background: #6fa8bd; }
+    .combat-weapon {
+      display: flex; justify-content: space-between; align-items: flex-end;
+      margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(243,241,234,.14);
+    }
+    #weapon-val { font-size: 11px; letter-spacing: .12em; }
+    #reload-val {
+      display: block; font-size: 7px; letter-spacing: .12em;
+      color: #f0c68f; margin-top: 2px;
+    }
+    .combat-ammo { text-align: right; }
+    #ammo-val { font-size: 24px; font-weight: 700; line-height: 1; }
+    .combat-ammo small { font-size: 9px; opacity: .7; }
+    .combat-slots { display: flex; gap: 4px; margin-top: 7px; }
+    .combat-slots button {
+      pointer-events: auto; cursor: pointer; flex: 1;
+      border: 1px solid rgba(243,241,234,.22); background: rgba(255,255,255,.06);
+      color: #f3f1ea; font: inherit; font-size: 7px; letter-spacing: .06em;
+      padding: 4px 2px;
+    }
+    .combat-slots button.active { background: rgba(217,139,66,.6); }
+    #auto-fire-btn {
+      pointer-events: auto; cursor: pointer; width: 100%; margin-top: 6px;
+      border: 1px solid rgba(243,241,234,.22); background: rgba(255,255,255,.06);
+      color: #f3f1ea; font: inherit; font-size: 8px; letter-spacing: .12em;
+      padding: 5px;
+    }
+    #auto-fire-btn.on { background: rgba(217,139,66,.6); }
+    #damage-dir {
+      position: fixed; left: 50%; top: 56%; transform: translateX(-50%);
+      z-index: 11; pointer-events: none; opacity: 0; transition: opacity .2s;
+      padding: 5px 12px; background: rgba(150,35,25,.75); color: #fff;
+      font-size: 9px; letter-spacing: .16em;
+    }
+    #damage-dir.show { opacity: 1; }
+    #damage-dir[data-dir="left"] { left: 7%; transform: none; }
+    #damage-dir[data-dir="right"] { left: auto; right: 7%; transform: none; }
+
     /* ---------- Touch controls ---------- */
     #touch { position: fixed; inset: auto 0 0 0; z-index: 10; display: none; padding: 0 18px 22px; justify-content: space-between; }
     .tgroup { display: flex; gap: 12px; }
@@ -335,6 +395,16 @@
     body.map-on.compact-landscape #survival { top: 174px; }
     body.map-on.compact-landscape #mission { top: 284px; }
     body.map-off.compact-landscape #mission { top: 158px; }
+    body.compact-landscape #combat-hud { width: 170px; bottom: 82px; padding: 6px 8px; }
+    body.compact-landscape .combat-head { font-size: 7px; margin-bottom: 4px; }
+    body.compact-landscape .combat-meter label { font-size: 7px; }
+    body.compact-landscape .combat-meter .bar { height: 4px; }
+    body.compact-landscape .combat-weapon { margin-top: 5px; padding-top: 5px; }
+    body.compact-landscape #weapon-val { font-size: 9px; }
+    body.compact-landscape #ammo-val { font-size: 18px; }
+    body.compact-landscape .combat-slots button { font-size: 6px; padding: 3px 1px; }
+    body.compact-landscape #auto-fire-btn { font-size: 7px; padding: 4px; }
+    body.compact-landscape #damage-dir { top: 50%; font-size: 8px; }
   </style>
   <script type="importmap">
     {
@@ -392,6 +462,28 @@
     <div id="xp-track"><i id="xp-bar"></i></div>
   </div>
 
+  <div id="combat-hud" class="ui-hidden">
+    <div class="combat-head"><span>COMBAT</span><span id="combat-level">LV 1</span></div>
+    <div class="combat-meter">
+      <label><span>HEALTH</span><span id="health-val">100%</span></label>
+      <div class="bar"><i id="health-bar"></i></div>
+    </div>
+    <div class="combat-meter">
+      <label><span>ARMOUR</span><span id="armour-val">0%</span></label>
+      <div class="bar"><i id="armour-bar"></i></div>
+    </div>
+    <div class="combat-weapon">
+      <div><span id="weapon-val">PISTOL</span><span id="reload-val">READY</span></div>
+      <div class="combat-ammo"><span id="ammo-val">12</span><small> / <span id="reserve-val">72</span></small></div>
+    </div>
+    <div class="combat-slots">
+      <button type="button" data-weapon="0" class="active">1 · PISTOL</button>
+      <button type="button" data-weapon="1">2 · SMG</button>
+      <button type="button" data-weapon="2">3 · RIFLE</button>
+    </div>
+    <button id="auto-fire-btn" type="button">AUTO FIRE · OFF</button>
+  </div>
+
   <div id="mission" class="ui-hidden">
     <div class="mission-title"><span>MISSION</span><span id="mission-type">REACH</span></div>
     <div id="mission-text">Drive to the beacon.</div>
@@ -401,6 +493,7 @@
   </div>
   <div id="toast"></div>
   <div id="impact"></div>
+  <div id="damage-dir"></div>
 
   <div id="touch">
     <div class="tgroup">

@@ -6,7 +6,9 @@ AI traffic, checkpoint races, a full open-world survival loop with on-foot explo
 landmarks, repeatable objectives, crafting, persistent camps and base upgrades, a live road map and
 a local profile with daily goals, streaks and achievements. Geometry,
 worlds and vehicles are generated in code by the scripts in `tools/`; surface PBR maps and HDRI
-lighting are CC0 assets from Poly Haven. Nothing is copied from Slow Roads or any other game.
+lighting are CC0 assets from Poly Haven. Post-processing grade tuning was inspired by
+[mrdoob/slop-newyork](https://github.com/mrdoob/slop-newyork) (MIT). Nothing is copied from
+Slow Roads or any other game.
 
 ## Run locally
 
@@ -103,7 +105,7 @@ prompt that can be dismissed. `?quality=low|balanced|high` presets pixel ratio, 
 | Daily goals | One UTC-day challenge rotates between distance, off-road, mission, race, target and wave goals; the compact HUD panel tracks progress and grants a one-time XP reward when cleared |
 | Profile | Local-only storage records distance, drive time, top speed, lifetime XP, best level, missions, races, kills, waves, deaths, day streak and eight unlockable achievements; no account, server or analytics |
 | Audio | Procedural WebAudio engine, wind and tyre noise, pitched per vehicle — no sound files |
-| Grade | Subtle CSS vignette + film grain, quality-scaled bloom, impact flash and camera shake |
+| Grade | CSS vignette + film grain, quality-scaled bloom, cinematic color grade (contrast/saturation/warm-cool split/vignette), night-damped car reflections, impact flash and camera shake |
 | Assets | 14 CC0 Poly Haven PBR WebP maps + 3 CC0 1k HDRIs (~8.1 MB), 21 original procedural WebP textures (~207 KB), Three.js and optional post-processing addons from CDN |
 
 Chunks behind the car are disposed and chunks ahead are generated, so the world is endless

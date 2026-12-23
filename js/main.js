@@ -438,30 +438,87 @@ vFogWorldY = (modelMatrix *
 
 const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.2, 1600);
 
-/* Optional bloom pass: loaded from the same CDN as Three.js and ignored if
-   unavailable, so the static build still runs without a bundler or local files. */
+/* Optional post stack: loaded from the same CDN as Three.js and ignored if
+   unavailable, so the static build still runs without a bundler or local files.
+   Inspired by mrdoob/slop-newyork's cinematic grade (MIT): restrained bloom,
+   contrast/saturation, warm highlights/cool shadows, and vignette. */
 let composer = null;
 let bloomPass = null;
+let gradePass = null;
 let bloomBase = 0.42;
+const GRADE = {
+  exposure: 1.0, contrast: 1.08, saturation: 1.06, vignette: 0.12,
+  bloom: 0.34, threshold: 0.86, radius: 0.62,
+  balance: new THREE.Vector3(1.0, 1.0, 1.0),
+};
 (async () => {
   try {
-    const [ecMod, rpMod, bloomMod, outMod, smaaMod] = await Promise.all([
+    const [ecMod, rpMod, bloomMod, outMod, smaaMod, shMod] = await Promise.all([
       import('three/addons/postprocessing/EffectComposer.js'),
       import('three/addons/postprocessing/RenderPass.js'),
       import('three/addons/postprocessing/UnrealBloomPass.js'),
       import('three/addons/postprocessing/OutputPass.js'),
       import('three/addons/postprocessing/SMAAPass.js'),
+      import('three/addons/postprocessing/ShaderPass.js'),
     ]);
     composer = new ecMod.EffectComposer(renderer);
     composer.addPass(new rpMod.RenderPass(scene, camera));
     bloomPass = new bloomMod.UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.34, 0.62, 0.86
+      new THREE.Vector2(window.innerWidth, window.innerHeight), GRADE.bloom, GRADE.radius, GRADE.threshold
     );
     composer.addPass(bloomPass);
+    // Tone-map first, then grade in display space (like a camera LUT), then AA.
     composer.addPass(new outMod.OutputPass());
+    gradePass = new shMod.ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uExposure: { value: GRADE.exposure },
+        uContrast: { value: GRADE.contrast },
+        uSaturation: { value: GRADE.saturation },
+        uVignette: { value: GRADE.vignette },
+        uBalance: { value: GRADE.balance.clone() },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uExposure;
+        uniform float uContrast;
+        uniform float uSaturation;
+        uniform float uVignette;
+        uniform vec3 uBalance;
+        varying vec2 vUv;
+        void main() {
+          vec3 col = texture2D(tDiffuse, vUv).rgb;
+          col = max(col, 0.0) * uExposure * uBalance;
+          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          // Saturation first, then a soft S-curve around middle grey.
+          col = mix(vec3(luma), col, uSaturation);
+          col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+          col = col * col * (3.0 - 2.0 * col) * 0.18 + col * 0.82;
+          // Warm highlights / cool shadows, restrained like slop-newyork's grade.
+          float hi = smoothstep(0.45, 0.95, luma);
+          float lo = 1.0 - smoothstep(0.02, 0.40, luma);
+          col *= mix(vec3(1.0), vec3(1.025, 1.0, 0.975), hi);
+          col *= mix(vec3(1.0), vec3(0.975, 0.995, 1.025), lo * 0.6);
+          // Vignette.
+          vec2 d = vUv * 2.0 - 1.0;
+          float r = dot(d, d);
+          col *= 1.0 - smoothstep(0.30, 1.20, r) * uVignette;
+          // Ordered-ish dither hides 8-bit banding in fog and night skies.
+          float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          col += (dither - 0.5) / 255.0;
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }
+      `,
+    });
+    composer.addPass(gradePass);
     composer.addPass(new smaaMod.SMAAPass(window.innerWidth, window.innerHeight));
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(window.innerWidth, window.innerHeight);
+    applyGrade();
     applyQuality();
   } catch (_) {
     composer = null; // direct rendering remains perfectly usable
@@ -478,7 +535,8 @@ const sky = new THREE.Mesh(
     uniforms: {
       topColor: { value: new THREE.Color(0x5d9dc9) },
       bottomColor: { value: horizon.clone() },
-      exponent: { value: 0.72 },
+      sunColor: { value: new THREE.Color(0xfff2da) },
+      exponent: { value: 0.62 },
       sunDirection: { value: new THREE.Vector3(-0.5, 0.77, -0.39).normalize() },
       starIntensity: { value: 0 },
     },
@@ -492,6 +550,7 @@ const sky = new THREE.Mesh(
     fragmentShader: `
       uniform vec3 topColor;
       uniform vec3 bottomColor;
+      uniform vec3 sunColor;
       uniform float exponent;
       uniform vec3 sunDirection;
       uniform float starIntensity;
@@ -502,17 +561,29 @@ const sky = new THREE.Mesh(
         float h = dir.y;
         float f = pow(max(h, 0.0), exponent);
         vec3 col = mix(bottomColor, topColor, f);
+        // Warm haze band sitting on the horizon.
+        float band = pow(1.0 - max(h, 0.0), 9.0);
+        col = mix(col, bottomColor, band * 0.40);
         float sun = max(dot(dir, normalize(sunDirection)), 0.0);
-        float glow = pow(sun, 18.0) * 0.28 * (1.0 - starIntensity) + pow(sun, 700.0) * 1.1;
-        col += vec3(1.0, 0.83, 0.60) * glow;
-        col = mix(col, vec3(0.96, 0.88, 0.76), (1.0 - f) * 0.10 * (1.0 - starIntensity));
+        float wideGlow = pow(sun, 7.0) * 0.16;
+        float tightGlow = pow(sun, 90.0) * 0.38;
+        float disc = smoothstep(0.99955, 0.99985, sun);
+        float day = 1.0 - starIntensity;
+        col += sunColor * (wideGlow + tightGlow) * day;
+        col += sunColor * disc * 1.6 * day;
         if (starIntensity > 0.001) {
           vec3 cell = floor(dir * 260.0);
           float s = starHash(cell);
           float star = smoothstep(0.9970, 1.0, s) * smoothstep(0.02, 0.28, h);
           col += vec3(0.82, 0.90, 1.0) * star * starIntensity;
+          // Moon glow opposite-ish to the sun direction.
+          float moon = pow(max(dot(dir, -normalize(sunDirection)), 0.0), 320.0);
+          col += vec3(0.72, 0.80, 0.95) * moon * 0.5 * starIntensity;
         }
-        gl_FragColor = vec4(col, 1.0);
+        // Dither the sky gradient to avoid visible 8-bit bands.
+        float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+        col += (dither - 0.5) / 255.0;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }`,
   })
 );
@@ -537,6 +608,36 @@ scene.add(sun.target);
 
 /* Device quality: pixel ratio, shadows and bloom can be lowered on phones
    without touching the world seed or gameplay state. */
+function applyGrade() {
+  const st = STYLES[styleIndex];
+  const night = !!st.night;
+  const desert = st.name === 'DESERT';
+  const mist = st.name === 'MIST';
+  const sunset = st.name === 'SUNSET';
+  GRADE.exposure = night ? 1.01 : mist ? 0.99 : 1.0;
+  GRADE.contrast = sunset ? 1.12 : night ? 1.06 : mist ? 1.02 : 1.08;
+  GRADE.saturation = sunset ? 1.12 : night ? 1.02 : mist ? 0.93 : desert ? 1.04 : 1.06;
+  GRADE.vignette = night ? 0.15 : mist ? 0.08 : 0.11;
+  GRADE.bloom = sunset ? 0.32 : night ? 0.26 : mist ? 0.16 : 0.22;
+  GRADE.threshold = night ? 1.0 : sunset ? 0.95 : mist ? 1.25 : 1.08;
+  GRADE.radius = night ? 0.72 : 0.60;
+  GRADE.balance.set(
+    sunset ? 1.04 : night ? 0.985 : 1.01,
+    1.0,
+    sunset ? 0.96 : night ? 1.035 : 0.99
+  );
+  if (gradePass) {
+    gradePass.uniforms.uExposure.value = GRADE.exposure;
+    gradePass.uniforms.uContrast.value = GRADE.contrast;
+    gradePass.uniforms.uSaturation.value = GRADE.saturation;
+    gradePass.uniforms.uVignette.value = GRADE.vignette;
+    gradePass.uniforms.uBalance.value.copy(GRADE.balance);
+  }
+  if (bloomPass) {
+    bloomPass.threshold = GRADE.threshold;
+    bloomPass.radius = GRADE.radius;
+  }
+}
 function applyQuality() {
   const q = QUALITY_LEVELS[qualityIndex];
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
@@ -1236,28 +1337,40 @@ function applyStyle() {
   matTerrain.normalMap = desertSurface ? TEX.sandN : TEX.grassN;
   matTerrain.roughnessMap = desertSurface ? TEX.sandR : TEX.grassR;
   matTerrain.normalScale.setScalar(desertSurface ? 0.70 : 1.0);
+  // Cinematic fog/sky tuning (inspired by slop-newyork presets, adapted to WebGL).
   scene.fog.color.setHex(st.fog);
   scene.fog.density = st.density * (COMBAT_ENABLED ? 0.72 : 1);
   sky.material.uniforms.topColor.value.setHex(st.sky);
   sky.material.uniforms.bottomColor.value.setHex(st.fog);
+  sky.material.uniforms.sunColor.value.setHex(st.sun);
   sky.material.uniforms.sunDirection.value.set(...st.dir).normalize();
   sun.color.setHex(st.sun);
-  sun.intensity = st.night ? 0.85 : 2.1;
+  sun.intensity = st.night ? 0.50 : st.name === 'SUNSET' ? 1.65 : st.name === 'MIST' ? 1.20 : 2.25;
+  sun.position.set(st.dir[0] * 120, st.dir[1] * 120, st.dir[2] * 120);
   hemi.color.setHex(st.sky);
   hemi.groundColor.setHex(st.night ? 0x1b2a34 : st.name === 'DESERT' ? 0xc59b6b : 0x6a7054);
-  hemi.intensity = st.night ? 0.95 : 1.5;
-  renderer.toneMappingExposure = st.night ? 0.90 : st.name === 'DESERT' ? 1.18 : 1.12;
+  hemi.intensity = st.night ? 0.48 : st.name === 'MIST' ? 1.10 : 1.40;
+  renderer.toneMappingExposure = st.night ? 0.90 : st.name === 'DESERT' ? 1.08 : st.name === 'MIST' ? 1.0 : 1.06;
   sky.material.uniforms.starIntensity.value = st.stars;
   moon.visible = st.night;
   moon.material.opacity = st.night ? 0.96 : 0;
-  cloudsMesh.material.opacity = st.night ? 0.24 : st.name === 'DESERT' ? 0.30 : 0.55;
+  cloudsMesh.material.opacity = st.night ? 0.16 : st.name === 'DESERT' ? 0.26 : st.name === 'MIST' ? 0.72 : 0.50;
   matStud.emissiveIntensity = st.night ? 2.4 : 0;
-  matStreetLamp.emissiveIntensity = st.night ? 2.0 : 0;
-  bloomBase = st.night ? 0.78 : 0.42;
+  matStreetLamp.emissiveIntensity = st.night ? 2.2 : 0;
+  // Night/wet-road feel: darker, smoother asphalt picks reflections.
+  const wet = st.night ? 0.55 : st.name === 'MIST' ? 0.35 : 0.12;
+  matRoad.roughness = 0.92 - wet * 0.28;
+  matRoad.metalness = 0.02 + wet * 0.06;
+  matRoad.envMapIntensity = 0.55 + wet * 0.55;
+  matRoad.color.setHex(st.night ? 0x7d8385 : WORLDS[worldIndex].road);
+  matLine.roughness = st.night ? 0.72 : 0.84;
+  matDash.roughness = st.night ? 0.72 : 0.84;
+  bloomBase = st.night ? 0.50 : st.name === 'SUNSET' ? 0.46 : 0.34;
+  applyCarNight(st);
+  applyGrade();
   applyQuality();
   for (const v of cars) {
-    for (const hl of v.userData.headlights) hl.intensity = st.night ? 18 : 0;
-    v.userData.lamp.emissiveIntensity = st.night ? 2.2 : 0.45;
+    for (const hl of v.userData.headlights) hl.intensity = st.night ? 13 : 0;
   }
   clearChunks();
   ensureChunks(state.s);
@@ -1322,32 +1435,85 @@ function addContactShadow(g, width, length, opacity = 0.42) {
   s.position.y = 0.028;
   g.add(s);
 }
+/* Car materials are registered so the night preset can damp reflections and
+   clearcoat instead of turning every vehicle into a bright mirror under bloom. */
+const carPaintMats = new Set();
+const carGlassMats = new Set();
+const carChromeMats = new Set();
+const carLampMats = new Set();
+const carTailMats = new Set();
+function trackCarMat(set, mat) {
+  mat.userData.dayLook = {
+    envMapIntensity: mat.envMapIntensity ?? 1,
+    roughness: mat.roughness,
+    clearcoatRoughness: mat.clearcoatRoughness,
+    opacity: mat.opacity,
+    emissiveIntensity: mat.emissiveIntensity ?? 0,
+    color: mat.color ? mat.color.clone() : null,
+  };
+  set.add(mat);
+  return mat;
+}
+function applyCarNight(st) {
+  const night = !!st.night;
+  for (const m of carPaintMats) {
+    const b = m.userData.dayLook;
+    m.envMapIntensity = night ? 0.42 : b.envMapIntensity;
+    m.roughness = night ? 0.40 : b.roughness;
+    if (m.clearcoatRoughness !== undefined) m.clearcoatRoughness = night ? 0.32 : b.clearcoatRoughness;
+    // Moonlight should not turn white cars into glowing boxes.
+    if (b.color) m.color.copy(b.color).multiplyScalar(night ? 0.52 : 1);
+  }
+  for (const m of carGlassMats) {
+    const b = m.userData.dayLook;
+    m.envMapIntensity = night ? 0.55 : b.envMapIntensity;
+    m.roughness = night ? 0.14 : b.roughness;
+    if (m.transparent) m.opacity = night ? Math.min(0.60, b.opacity + 0.12) : b.opacity;
+  }
+  for (const m of carChromeMats) {
+    const b = m.userData.dayLook;
+    m.envMapIntensity = night ? 0.60 : b.envMapIntensity;
+    m.roughness = night ? 0.36 : b.roughness;
+    if (b.color) m.color.copy(b.color).multiplyScalar(night ? 0.62 : 1);
+  }
+  for (const m of carLampMats) {
+    const b = m.userData.dayLook;
+    m.envMapIntensity = night ? 0.40 : b.envMapIntensity;
+    m.emissiveIntensity = night ? b.emissiveIntensity * 2.2 : b.emissiveIntensity;
+  }
+  for (const m of carTailMats) {
+    const b = m.userData.dayLook;
+    m.emissiveIntensity = night ? b.emissiveIntensity * 2.0 : b.emissiveIntensity;
+  }
+}
 function vehicleMaterials(sp) {
   return {
-    paint: new THREE.MeshPhysicalMaterial({
+    paint: trackCarMat(carPaintMats, new THREE.MeshPhysicalMaterial({
       color: sp.color, roughness: 0.23, metalness: 0.42,
       clearcoat: 0.96, clearcoatRoughness: 0.10, envMapIntensity: 1.35,
-    }),
-    glass: new THREE.MeshStandardMaterial({
+    })),
+    glass: trackCarMat(carGlassMats, new THREE.MeshStandardMaterial({
       color: 0x26383f, roughness: 0.05, metalness: 0.34,
       transparent: true, opacity: 0.31, side: THREE.DoubleSide,
       depthWrite: false, envMapIntensity: 1.75,
-    }),
+    })),
     dark: new THREE.MeshStandardMaterial({ color: 0x1b2023, roughness: 0.78, envMapIntensity: 0.5 }),
     carbon: new THREE.MeshStandardMaterial({ color: 0x101516, roughness: 0.54, metalness: 0.24, envMapIntensity: 0.7 }),
-    chrome: new THREE.MeshStandardMaterial({ color: 0xc3c9ca, roughness: 0.20, metalness: 0.92, envMapIntensity: 1.6 }),
+    chrome: trackCarMat(carChromeMats, new THREE.MeshStandardMaterial({
+      color: 0xc3c9ca, roughness: 0.20, metalness: 0.92, envMapIntensity: 1.6,
+    })),
     tyreMat: new THREE.MeshStandardMaterial({
       map: TEX.tyre, normalMap: TEX.tyreN,
       normalScale: new THREE.Vector2(0.85, 0.85),
       color: 0xffffff, roughness: 0.98,
     }),
-    lamp: new THREE.MeshStandardMaterial({
+    lamp: trackCarMat(carLampMats, new THREE.MeshStandardMaterial({
       color: 0xfff6d8, emissive: 0xffecbb, emissiveIntensity: 0.45,
       roughness: 0.18, metalness: 0.12, envMapIntensity: 1.2,
-    }),
-    tail: new THREE.MeshStandardMaterial({
+    })),
+    tail: trackCarMat(carTailMats, new THREE.MeshStandardMaterial({
       color: 0x9b241b, emissive: 0x6e120b, emissiveIntensity: 0.5, roughness: 0.32,
-    }),
+    })),
     amber: new THREE.MeshStandardMaterial({ color: 0xd48327, emissive: 0x7a3c08, emissiveIntensity: 0.35 }),
     cluster: new THREE.MeshStandardMaterial({
       color: 0x14252b, emissive: 0x2aa4b8, emissiveIntensity: 0.65, roughness: 0.22,
@@ -5438,22 +5604,24 @@ const trafficGeo = {
 };
 trafficGeo.wheel.rotateZ(Math.PI / 2);
 const trafficMats = {
-  glass: new THREE.MeshStandardMaterial({ color: 0x26363e, roughness: 0.12, metalness: 0.32, envMapIntensity: 1.4 }),
+  glass: trackCarMat(carGlassMats, new THREE.MeshStandardMaterial({ color: 0x26363e, roughness: 0.12, metalness: 0.32, envMapIntensity: 1.4 })),
   dark: new THREE.MeshStandardMaterial({ color: 0x1a2022, roughness: 0.78 }),
-  chrome: new THREE.MeshStandardMaterial({ color: 0xb9c1c2, roughness: 0.24, metalness: 0.88, envMapIntensity: 1.4 }),
-  lamp: new THREE.MeshStandardMaterial({ color: 0xfff1cc, emissive: 0xffd798, emissiveIntensity: 0.85, roughness: 0.2 }),
-  tail: new THREE.MeshStandardMaterial({ color: 0x9a2a1f, emissive: 0x681108, emissiveIntensity: 0.7, roughness: 0.3 }),
+  chrome: trackCarMat(carChromeMats, new THREE.MeshStandardMaterial({ color: 0xb9c1c2, roughness: 0.24, metalness: 0.88, envMapIntensity: 1.4 })),
+  lamp: trackCarMat(carLampMats, new THREE.MeshStandardMaterial({ color: 0xfff1cc, emissive: 0xffd798, emissiveIntensity: 0.85, roughness: 0.2 })),
+  tail: trackCarMat(carTailMats, new THREE.MeshStandardMaterial({ color: 0x9a2a1f, emissive: 0x681108, emissiveIntensity: 0.7, roughness: 0.3 })),
 };
 const trafficPaintCache = new Map();
 function trafficPaint(hex) {
   if (!trafficPaintCache.has(hex)) {
-    trafficPaintCache.set(hex, new THREE.MeshPhysicalMaterial({
+    trafficPaintCache.set(hex, trackCarMat(carPaintMats, new THREE.MeshPhysicalMaterial({
       color: hex, roughness: 0.30, metalness: 0.28,
       clearcoat: 0.70, clearcoatRoughness: 0.18, envMapIntensity: 1.05,
-    }));
+    })));
   }
   return trafficPaintCache.get(hex);
 }
+// Build every cached paint variant up front so night tuning reaches them all.
+TRAFFIC_COLORS.forEach((hex) => trafficPaint(hex));
 function makeTrafficMesh(kind, color) {
   const sp = TRAFFIC_SHAPES[kind];
   const paint = trafficPaint(color);

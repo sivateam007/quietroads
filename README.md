@@ -80,7 +80,7 @@ prompt that can be dismissed. `?quality=low|balanced|high` presets pixel ratio, 
 | Road | Deterministic sine-based centreline; ribbon mesh rebuilt in 250 m chunks |
 | Terrain | CC0 PBR grass/sand + normal and roughness maps, original distance-blended detail, vertex tint, height-aware haze |
 | Road | CC0 PBR asphalt with normal and roughness maps, CC0 gravel shoulder strips, worn paint texture and real UVs along the ribbon |
-| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, grass/bush cards, CC0 PBR rocks, posts, mountain guardrails; night-only studs and lamp posts |
+| Scenery | Alpha-cutout pine/broadleaf imposters with normal maps and dithered LOD, clustered into layered forest stands whose density follows the graphics preset, grass/bush cards, CC0 PBR rocks, posts, mountain guardrails; night-only studs and lamp posts |
 | Sky | Procedural cloud layer, sun glow, star field, moon sprite, height-aware haze |
 | Vehicles | Fifteen original procedural vehicles: sedan, coupe, tourer, sportbike, city bus, Hero/Bajaj/Royal Enfield/TVS/KTM-style bikes and Maruti/Mahindra/Suzuki-style cars. Metallic clearcoat paint, reflective glass, treaded tyres, multi-spoke rims, wheel-arch liners, projector headlights, side/reflector lamps, detailed interiors, driver, belts, wipers, vents, discs, forks and exhausts; bikes have riders and the bus has glazed sides and seats |
 | Camera | Four vehicle-aware modes: smoothed chase, bonnet/fairing, locked rider/driver seat and a high DRONE view; distances, height and FOV adapt to vehicle and speed |

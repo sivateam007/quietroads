@@ -19,6 +19,8 @@ const QUALITY_LEVELS = [
   { name: 'LOW', pixelRatio: 1, shadows: false, bloom: 0 },
 ];
 const SPEED_STEPS = [5, 10, 15];
+// Scenery density follows the device preset so phones keep a playable frame rate.
+const QUALITY_DENSITY = [1, 0.75, 0.5];
 const COMPACT_MODES = ['AUTO', 'ON', 'OFF'];
 const qualityParam = String(URL_PARAMS.get('quality') || '').toLowerCase();
 let qualityIndex = qualityParam === 'low' ? 2 : qualityParam === 'balanced' ? 1
@@ -71,14 +73,14 @@ let styleIndex = 0;
 /* Location presets change the terrain, vegetation and roadside character —
    the equivalent of choosing a world, without borrowing any world data. */
 const WORLDS = [
-  { name: 'HILLS', hill: 1.0, ridge: 0, trees: 58, broad: 0.30, grass: 110,
-    bushes: 34, rocks: 20, ground: 0xffffff, road: 0xffffff, rail: false },
-  { name: 'MOUNTAINS', hill: 2.5, ridge: 5.5, trees: 74, broad: 0.18, grass: 70,
-    bushes: 24, rocks: 42, ground: 0xb9c2c4, road: 0xdfe3e2, rail: true },
-  { name: 'WOODLAND', hill: 0.75, ridge: 0, trees: 104, broad: 0.62, grass: 150,
-    bushes: 52, rocks: 12, ground: 0xa8bd9a, road: 0xe7e4d8, rail: false },
-  { name: 'DESERT', hill: 1.35, ridge: 2.0, trees: 16, broad: 0.10, grass: 38,
-    bushes: 18, rocks: 64, ground: 0xe0b98c, road: 0xf0dec0, rail: false },
+  { name: 'HILLS', hill: 1.0, ridge: 0, trees: 230, broad: 0.34, grass: 260,
+    bushes: 120, rocks: 20, ground: 0xffffff, road: 0xffffff, rail: false },
+  { name: 'MOUNTAINS', hill: 2.5, ridge: 5.5, trees: 180, broad: 0.20, grass: 180,
+    bushes: 80, rocks: 42, ground: 0xb9c2c4, road: 0xdfe3e2, rail: true },
+  { name: 'WOODLAND', hill: 0.75, ridge: 0, trees: 340, broad: 0.58, grass: 360,
+    bushes: 190, rocks: 12, ground: 0xa8bd9a, road: 0xe7e4d8, rail: false },
+  { name: 'DESERT', hill: 1.35, ridge: 2.0, trees: 55, broad: 0.12, grass: 70,
+    bushes: 45, rocks: 64, ground: 0xe0b98c, road: 0xf0dec0, rail: false },
 ];
 let worldIndex = 0;
 
@@ -1035,23 +1037,47 @@ function buildChunk(index) {
   group.add(terrain);
   terrain.castShadow = false;
 
-  /* roadside vegetation: alpha-cutout imposters, instanced for cheap draw calls */
+  /* Layered forest: alpha-cutout imposters clustered into stands with open
+     clearings, instanced so the extra density stays cheap to draw. */
   const w = WORLDS[worldIndex];
   const rand = mulberry(index * 7919 + 1337 + hashSeed(worldSeed));
-  const TREE_COUNT = Math.round(w.trees * (COMBAT_ENABLED ? 3.4 : 1));
+  const density = QUALITY_DENSITY[qualityIndex] ?? 1;
+  const TREE_COUNT = Math.round(w.trees * (COMBAT_ENABLED ? 1.6 : 1.3) * density);
+  const maxDepth = COMBAT_ENABLED ? 760 : Math.min(CFG.roamHalfWidth + 60, 300);
+  const nearDepth = COMBAT_ENABLED ? 300 : 150;
   const pines = new THREE.InstancedMesh(geoPine, matPine, TREE_COUNT);
   const broads = new THREE.InstancedMesh(geoBroad, matBroad, TREE_COUNT);
   const dummy = new THREE.Object3D();
   const season = 0.5 + 0.5 * Math.sin(start * 0.0007 + 0.8);
+  const stands = 5 + Math.floor(rand() * 6);
+  const stand = [];
+  for (let c = 0; c < stands; c++) {
+    stand.push({
+      s: start + rand() * CFG.chunkLength,
+      side: rand() < 0.5 ? -1 : 1,
+      d: CFG.halfWidth + 14 + rand() * nearDepth * 0.78,
+    });
+  }
   let pineN = 0, broadN = 0;
 
   for (let i = 0; i < TREE_COUNT; i++) {
-    const s = start + rand() * CFG.chunkLength;
-    const side = rand() < 0.5 ? -1 : 1;
-    const d = CFG.halfWidth + 11 + rand() * (COMBAT_ENABLED ? 760 : 95);
+    let s, side, d;
+    if (rand() < 0.72) {
+      const c = stand[Math.floor(rand() * stand.length)];
+      s = c.s + (rand() + rand() - 1) * 52;
+      side = c.side;
+      d = c.d + (rand() + rand() - 1) * 44;
+    } else {
+      s = start + rand() * CFG.chunkLength;
+      side = rand() < 0.5 ? -1 : 1;
+      // Bias the scattered layer toward the road so the verge reads as forest.
+      d = CFG.halfWidth + 10 + rand() * rand() * maxDepth;
+    }
+    s = clamp(s, start, start + CFG.chunkLength);
+    d = clamp(d, CFG.halfWidth + 8, maxDepth);
     const p = sidePoint(s, side, d);
     p.y = groundY(p.x, p.z, p.y, d);
-    const scale = 0.72 + rand() * 0.85;
+    const scale = 0.55 + rand() * 0.95 + (rand() < 0.12 ? 0.45 : 0);
     const broadleaf = rand() < w.broad;
     const mesh = broadleaf ? broads : pines;
     const slot = broadleaf ? broadN++ : pineN++;
@@ -1064,26 +1090,28 @@ function buildChunk(index) {
 
     const tint = new THREE.Color(1, 1, 1)
       .lerp(_warm.setHex(STYLES[styleIndex].leaf), season * 0.45)
-      .multiplyScalar(0.82 + rand() * 0.32);
+      .multiplyScalar(0.78 + rand() * 0.34);
     mesh.setColorAt(slot, tint);
   }
   for (const [m, count] of [[pines, pineN], [broads, broadN]]) {
     m.count = count;
     m.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.castShadow = true;
+    // Alpha-tested imposters in the shadow pass are expensive; the terrain and
+    // vehicles keep shadows while the forest stays cheap enough for phones.
+    m.castShadow = false;
     m.receiveShadow = false;
     group.add(m);
   }
 
   /* fine ground cover: grass and bush cards close to the verge */
-  const GRASS = w.grass, BUSHES = w.bushes;
+  const GRASS = Math.round(w.grass * density), BUSHES = Math.round(w.bushes * density);
   const grasses = new THREE.InstancedMesh(geoGrassCard, matGrassCard, GRASS);
   const bushes = new THREE.InstancedMesh(geoBushCard, matBushCard, BUSHES);
   for (let i = 0; i < GRASS; i++) {
     const s = start + rand() * CFG.chunkLength;
     const side = rand() < 0.5 ? -1 : 1;
-    const d = CFG.halfWidth + 1.5 + rand() * 18;
+    const d = CFG.halfWidth + 1.5 + rand() * rand() * 58;
     const p = sidePoint(s, side, d);
     p.y = groundY(p.x, p.z, p.y, d);
     dummy.position.set(p.x, p.y, p.z);
@@ -1096,7 +1124,7 @@ function buildChunk(index) {
   for (let i = 0; i < BUSHES; i++) {
     const s = start + rand() * CFG.chunkLength;
     const side = rand() < 0.5 ? -1 : 1;
-    const d = CFG.halfWidth + 4 + rand() * 26;
+    const d = CFG.halfWidth + 4 + rand() * rand() * 90;
     const p = sidePoint(s, side, d);
     p.y = groundY(p.x, p.z, p.y, d);
     dummy.position.set(p.x, p.y, p.z);
@@ -1396,10 +1424,10 @@ function roundedBox(w, h, d, r, material) {
   s.quadraticCurveTo(x, y + h, x, y + h - r);
   s.lineTo(x, y + r);
   s.quadraticCurveTo(x, y, x + r, y);
-  const bevel = Math.min(r * 0.35, 0.025);
+  const bevel = Math.min(r * 0.35, 0.04);
   const geo = new THREE.ExtrudeGeometry(s, {
     depth: d, bevelEnabled: true, bevelThickness: bevel,
-    bevelSize: bevel, bevelSegments: 2, curveSegments: 3,
+    bevelSize: bevel, bevelSegments: 3, curveSegments: 6,
   });
   geo.translate(0, 0, -d / 2);
   const m = new THREE.Mesh(geo, material);
@@ -1528,12 +1556,14 @@ function addCarInteriorDetail(g, sp, M, hood) {
   const cloth = new THREE.MeshStandardMaterial({ color: 0x30383a, roughness: 0.94 });
   const sx = sp.seatX;
 
+  /* Keep the driver fully under the roofline; seatY is also the cabin-camera
+     height, so lower the meshes relative to roofY instead of changing the spec. */
   const torso = roundedBox(0.50, 0.58, 0.30, 0.12, cloth);
-  torso.position.set(sx, sp.seatY - 0.50, sp.seatZ + 0.22);
+  torso.position.set(sx, sp.roofY - 0.68, sp.seatZ + 0.22);
   torso.rotation.x = -0.08;
   g.add(torso);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 10), skin);
-  head.position.set(sx, sp.seatY - 0.08, sp.seatZ + 0.30);
+  head.position.set(sx, sp.roofY - 0.30, sp.seatZ + 0.30);
   head.castShadow = true;
   g.add(head);
   const hair = new THREE.Mesh(new THREE.SphereGeometry(0.182, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), dark);
@@ -1541,8 +1571,8 @@ function addCarInteriorDetail(g, sp, M, hood) {
   hair.position.y += 0.012;
   g.add(hair);
   g.add(tubeBetween(
-    new THREE.Vector3(sx - 0.17, sp.seatY - 0.52, sp.seatZ + 0.06),
-    new THREE.Vector3(sx + 0.11, sp.seatY - 0.18, sp.seatZ + 0.28), 0.018, carbon, 6
+    new THREE.Vector3(sx - 0.17, sp.roofY - 0.70, sp.seatZ + 0.06),
+    new THREE.Vector3(sx + 0.11, sp.roofY - 0.38, sp.seatZ + 0.28), 0.018, carbon, 6
   ));
 
   for (const side of [-1, 1]) {
@@ -1871,14 +1901,14 @@ function makeCar(sp) {
   interior.add(hub);
   for (const sx of [-Math.abs(sp.seatX), Math.abs(sp.seatX)]) {
     const cushion = roundedBox(0.70, 0.15, 0.66, 0.06, dark);
-    cushion.position.set(sx, sp.seatY - 0.62, sp.seatZ);
+    cushion.position.set(sx, sp.roofY - 0.80, sp.seatZ);
     interior.add(cushion);
-    const backrest = roundedBox(0.70, 0.76, 0.16, 0.07, dark);
-    backrest.position.set(sx, sp.seatY - 0.26, sp.seatZ + 0.32);
+    const backrest = roundedBox(0.70, 0.66, 0.16, 0.07, dark);
+    backrest.position.set(sx, sp.roofY - 0.48, sp.seatZ + 0.32);
     backrest.rotation.x = -0.10;
     interior.add(backrest);
-    const headrest = roundedBox(0.34, 0.22, 0.14, 0.05, dark);
-    headrest.position.set(sx, sp.seatY + 0.14, sp.seatZ + 0.35);
+    const headrest = roundedBox(0.34, 0.20, 0.14, 0.05, dark);
+    headrest.position.set(sx, sp.roofY - 0.22, sp.seatZ + 0.35);
     interior.add(headrest);
   }
   const mirrorGlass = roundedBox(0.34, 0.10, 0.05, 0.02, chrome);
@@ -5643,16 +5673,27 @@ function makeTrafficMesh(kind, color) {
     helmet.position.set(0, sp.r + 1.12, 0.04);
     g.add(helmet);
   } else {
-    const cab = new THREE.Mesh(trafficGeo.box, trafficMats.glass);
+    const cabZ = kind === 'van' || kind === 'truck' ? -sp.l * 0.20 : sp.l * 0.06;
+    const cabY = sp.r + sp.body + sp.cabH / 2 - 0.04;
+    // Painted cabin with a wrap-around glass band and a solid roof cap.
+    const cab = new THREE.Mesh(trafficGeo.box, paint);
     cab.scale.set(sp.w * 0.88, sp.cabH, sp.cabL);
-    cab.position.set(0, sp.r + sp.body + sp.cabH / 2 - 0.04, kind === 'van' || kind === 'truck' ? -sp.l * 0.20 : sp.l * 0.06);
+    cab.position.set(0, cabY, cabZ);
     cab.castShadow = true;
     g.add(cab);
-    if (kind === 'auto') {
-      const roof = new THREE.Mesh(trafficGeo.box, paint);
-      roof.scale.set(sp.w * 0.96, 0.10, sp.cabL * 1.05);
-      roof.position.set(0, sp.r + sp.body + sp.cabH + 0.02, sp.l * 0.06);
-      g.add(roof);
+    const glassBand = new THREE.Mesh(trafficGeo.box, trafficMats.glass);
+    glassBand.scale.set(sp.w * 0.90, sp.cabH * 0.52, sp.cabL * 0.90);
+    glassBand.position.set(0, cabY + sp.cabH * 0.09, cabZ);
+    g.add(glassBand);
+    const roof = new THREE.Mesh(trafficGeo.box, paint);
+    roof.scale.set(sp.w * 0.90, 0.07, sp.cabL * 0.92);
+    roof.position.set(0, cabY + sp.cabH / 2, cabZ);
+    g.add(roof);
+    for (const front of [true, false]) {
+      const bumper = new THREE.Mesh(trafficGeo.box, trafficMats.dark);
+      bumper.scale.set(sp.w * 0.98, 0.13, 0.14);
+      bumper.position.set(0, sp.r + 0.24, (front ? -1 : 1) * (sp.l / 2 + 0.03));
+      g.add(bumper);
     }
   }
   for (const z of [-sp.l / 2 - 0.02, sp.l / 2 + 0.02]) {
@@ -6025,6 +6066,9 @@ function toggleTouchUI() { setTouchUI(!touchActive()); }
 function cycleQuality(dir = 1) {
   qualityIndex = (qualityIndex + dir + QUALITY_LEVELS.length) % QUALITY_LEVELS.length;
   applyQuality();
+  // Scenery density is baked per chunk, so rebuild the nearby world once.
+  clearChunks();
+  ensureChunks(state.s);
   syncUI();
   toast(`GRAPHICS · ${QUALITY_LEVELS[qualityIndex].name}`);
 }
